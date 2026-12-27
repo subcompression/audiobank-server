@@ -13,11 +13,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import re
 import time
 import unicodedata
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from urllib.parse import quote
 
 from app.providers.base import ProviderError
@@ -37,10 +40,20 @@ PAGE = 100
 ALL_TIME_LIMIT = 1000
 TTL_S = 3 * 3600  # ListenBrainz recomputes statistics about once a day
 INTERVAL_S = 0.5
+LISTENS_PAGE = 1000  # the most ListenBrainz returns at once
+LISTENS_MAX_PAGES = 30
 
 
 class UserNotFoundError(ProviderError):
     pass
+
+
+@dataclass(slots=True)
+class Listen:
+    at: int  # unix seconds
+    artist: str
+    album: str
+    artists: list[tuple[str | None, str]]  # (mbid, name) of each credited artist
 
 
 @dataclass
@@ -53,6 +66,51 @@ class PlayIndex:
     artists_complete: bool = False  # every artist ever played is in the index -> "not found" means 0
     albums_complete: bool = False
     built_at: float = 0.0
+
+
+def _listen(row: dict) -> Listen:
+    meta = row.get("track_metadata") or {}
+    mapped = meta.get("mbid_mapping") or {}
+    artist = meta.get("artist_name") or ""
+    credited = [(a.get("artist_mbid"), a.get("artist_credit_name") or "") for a in mapped.get("artists") or []]
+    return Listen(int(row.get("listened_at") or 0), artist, meta.get("release_name") or "", credited or [(None, artist)])
+
+
+def without(data: dict, listens: list[Listen], is_book: Callable[[str | None, str | None], bool], *,
+            start: datetime | None, bucket: Callable[[int], str]) -> tuple[dict, Counter[str]]:
+    """An overview without the audiobooks, and how many of their listens fall into each bucket of the
+    activity. `listens` reach back over the range before, too; `start` is where the shown range begins."""
+    until = data["last_updated"] or math.inf  # what came later is not in the numbers yet
+    begin = start.timestamp() if start else 0
+    buckets: Counter[str] = Counter()
+    gone: Counter[tuple[str | None, str]] = Counter()
+    kept: set[tuple[str | None, str]] = set()
+    for x in listens:
+        if x.at > until:
+            continue
+        book = is_book(x.artist, x.album)
+        if book:
+            buckets[bucket(x.at)] += 1
+        if x.at >= begin:
+            for mbid, name in x.artists:
+                key = (mbid, "" if mbid else _plain(name))
+                if book:
+                    gone[key] += 1
+                else:
+                    kept.add(key)
+    artists = []
+    for a in data["artists"]:
+        n = int(a["listen_count"] or 0) - (gone[(a["mbid"], "")] if a["mbid"] else 0) - gone[(None, _plain(a["name"]))]
+        if n > 0:
+            artists.append({**a, "listen_count": n})
+    artists.sort(key=lambda a: -a["listen_count"])
+    total = data["total_artists"]
+    return {
+        **data, "artists": artists,
+        "albums": [r for r in data["albums"] if not is_book(r["artist_credit"], r["title"])],
+        "tracks": [t for t in data["tracks"] if not is_book(t["artist"], t["album"])],
+        "total_artists": max(0, total - len(gone.keys() - kept)) if total is not None else None,
+    }, buckets
 
 
 def _rank_entries(rows: list[dict]) -> list[tuple[dict, tuple[int, int]]]:
@@ -87,6 +145,8 @@ class UserStatsService:
         self.http = http
         self.user = (user or "").strip() or None
         self._cache: dict[str, tuple[float, dict]] = {}
+        self._listens: tuple[float, int, list[Listen]] | None = None  # (read at, back to, newest first)
+        self._listens_lock = asyncio.Lock()
         self._index: PlayIndex | None = None
         self._index_task: asyncio.Task | None = None
 
@@ -119,7 +179,7 @@ class UserStatsService:
 
     async def overview(self, range_: str) -> dict:
         """Listening activity, top artists/albums/tracks and listen totals for one range (cached).
-        Artists come as GENRE_ARTISTS (for the genre shares); the page shows the first TOP_N."""
+        The lists come longer than the page shows them, so that audiobooks can be taken out first."""
         cached = self._cache.get(range_)
         if cached and time.monotonic() - cached[0] < TTL_S:
             return cached[1]
@@ -135,24 +195,45 @@ class UserStatsService:
             "artists": merge_same([
                 {"name": a.get("artist_name"), "mbid": (a.get("artist_mbid") or None), "listen_count": a.get("listen_count")}
                 for a in (artists or {}).get("artists", [])
-            ], ("name",), lambda a: a["mbid"])[:GENRE_ARTISTS],
+            ], ("name",), lambda a: a["mbid"]),
             "albums": merge_same([
                 {"title": r.get("release_group_name"), "artist_credit": r.get("artist_name"),
                  "release_group_mbid": r.get("release_group_mbid") or None,
                  "artist_mbids": r.get("artist_mbids") or [], "listen_count": r.get("listen_count")}
                 for r in (albums or {}).get("release_groups", [])
-            ], ("artist_credit", "title"), lambda r: r["release_group_mbid"])[:TOP_N],
+            ], ("artist_credit", "title"), lambda r: r["release_group_mbid"]),
             "tracks": merge_same([
                 {"title": t.get("track_name"), "artist": t.get("artist_name"), "album": t.get("release_name"),
                  "artist_mbids": t.get("artist_mbids") or [], "listen_count": t.get("listen_count"),
                  "release_mbid": t.get("caa_release_mbid") or t.get("release_mbid") or None}
                 for t in (tracks or {}).get("recordings", [])
-            ], ("artist", "title", "album"), lambda t: t["release_mbid"])[:TOP_TRACKS],
+            ], ("artist", "title", "album"), lambda t: t["release_mbid"]),
             "total_artists": (artists or {}).get("total_artist_count"),
             "last_updated": (act or artists or albums or {}).get("last_updated"),
         }
         self._cache[range_] = (time.monotonic(), data)
         return data
+
+    async def listens(self, since: datetime | None) -> list[Listen]:
+        """The single listens back to `since` (None: all), newest first. Read once for all ranges."""
+        start = int(since.timestamp()) if since else 0
+        async with self._listens_lock:
+            if self._listens and time.monotonic() - self._listens[0] < TTL_S and self._listens[1] <= start:
+                return [x for x in self._listens[2] if x.at >= start]
+            user = quote(self.user, safe="")
+            out: list[Listen] = []
+            before: dict[str, int] = {}
+            for _ in range(LISTENS_MAX_PAGES):
+                rows = ((await self._get(f"/user/{user}/listens", count=LISTENS_PAGE, **before)) or {}).get("listens") or []
+                out.extend(x for x in map(_listen, rows) if x.at >= start)
+                if not rows:
+                    break
+                oldest = min(int(r.get("listened_at") or 0) for r in rows)
+                if oldest < start or before.get("max_ts") == oldest:
+                    break
+                before = {"max_ts": oldest}
+            self._listens = (time.monotonic(), start, out)
+            return out
 
     # ----------------------------------------------------- all-time play index
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -15,6 +15,7 @@ from app.db.models import PlayHistory
 from app.main import create_app
 from app.services import audiobooks
 from app.services.audiobooks import GENRE, bare_title, is_named, split_disc
+from app.services.user_stats import UserStatsService
 from tests.conftest import PLAYER, FakeLMS
 
 KITCHEN = "aa:bb:cc:dd:ee:02"
@@ -286,15 +287,51 @@ def test_books_are_recognised_in_listenbrainz_lists():
 
 
 def test_listenbrainz_statistics_leave_books_out(app_client, monkeypatch):
-    async def overview(range_):
-        return {"activity": [], "listen_count": 3, "last_updated": None, "total_artists": 1, "artists": [],
-                "albums": [{"title": t, "artist_credit": a, "release_group_mbid": None, "listen_count": 1}
-                           for t, a in (("Mr. Nice", "Howard Marks gelesen von Alan Bangs"), ("Hey What", "Low"))],
-                "tracks": [{"title": "x", "artist": a, "album": t, "artist_mbids": [], "release_mbid": None, "listen_count": 1}
-                           for t, a in (("Mr. Nice", "Howard Marks gelesen von Alan Bangs"), ("Hey What", "Low"))]}
-    stats = app_client.app.state.user_stats
-    monkeypatch.setattr(stats, "user", "someone")
-    monkeypatch.setattr(stats, "overview", overview)
+    """Reported by another app through Last.fm: out of the lists, the artists, the totals and the days."""
+    now = datetime.now(UTC)
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    credit = "Howard Marks gelesen von Alan Bangs"
+
+    def listen(at, artist, album, artists):
+        return {"listened_at": int(at.timestamp()), "track_metadata": {
+            "artist_name": artist, "release_name": album,
+            "mbid_mapping": {"artists": [{"artist_mbid": m, "artist_credit_name": n} for m, n in artists]}}}
+    reader = [("hm", "Howard Marks"), ("ab", "Alan Bangs")]
+    listens = [
+        listen(now + timedelta(hours=1), credit, "Mr. Nice", reader),  # not in the numbers yet
+        listen(midnight, credit, "Mr. Nice", reader), listen(midnight, credit, "Mr. Nice", reader),
+        listen(midnight, "Alan Bangs", "Nightflight", [("ab", "Alan Bangs")]),
+        listen(midnight, "Low", "Hey What", [("low", "Low")]),
+        listen(midnight - timedelta(days=800), "Low", "Hey What", [("low", "Low")]),
+    ]
+
+    async def get(self, path, **params):
+        if path.endswith("/listens"):
+            return {"listens": [] if "max_ts" in params else listens}
+        if path.endswith("/listen-count"):
+            return {"count": 5}
+        if path.endswith("/listening-activity"):
+            return {"listening_activity": [{"from_ts": int(midnight.timestamp()), "listen_count": 4}],
+                    "last_updated": int(now.timestamp())}
+        if path.endswith("/artists"):
+            return {"total_artist_count": 3, "artists": [
+                {"artist_name": "Alan Bangs", "artist_mbid": "ab", "listen_count": 3},
+                {"artist_name": "Howard Marks", "artist_mbid": "hm", "listen_count": 2},
+                {"artist_name": "Low", "artist_mbid": "low", "listen_count": 1}]}
+        albums = [("Mr. Nice", credit), ("Hey What", "Low")]
+        if path.endswith("/release-groups"):
+            return {"release_groups": [{"release_group_name": t, "artist_name": a, "listen_count": 1} for t, a in albums]}
+        return {"recordings": [{"track_name": "x", "artist_name": a, "release_name": t, "listen_count": 1} for t, a in albums]}
+    monkeypatch.setattr(UserStatsService, "_get", get)
+    monkeypatch.setattr(app_client.app.state.user_stats, "user", "someone")
     data = app_client.get("/api/me/stats?range=this_month").json()
     assert data["source"] == "listenbrainz"
     assert [a["title"] for a in data["albums"]] == ["Hey What"] and [t["album"] for t in data["tracks"]] == ["Hey What"]
+    assert [(a["name"], a["listen_count"]) for a in data["artists"]] == [("Alan Bangs", 1), ("Low", 1)]
+    assert data["total_artists"] == 2 and data["activity"]["total"] == 2
+
+
+def test_audiobooks_of_other_apps_are_recognised_by_their_reader():
+    assert is_named([], "Marc-Uwe Kling, gelesen von Marc-Uwe Kling", "Die Känguru-Chroniken")
+    assert is_named([], "Stephen King", "Es (Ungekürztes Hörbuch)")
+    assert not is_named([], "Bread", "Baby I'm-a Want You") and not is_named([], "Low", "Hey What")

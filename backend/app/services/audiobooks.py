@@ -38,6 +38,7 @@ GENRE = re.compile(r"\b(h(ö|oe)rb(u|ü|ue)ch|h(ö|oe)rspiel|audio[ -]?book|audi
 # "Mr. Nice, Disc 1", "Der Prozess (CD 2/5)" – not "Teil 2" or "Folge 7", which are books of their own
 DISC = re.compile(r"[\s,;:\-–(\[]*\b(?:cd|disc|disk)\s*(\d{1,3})(?:\s*(?:/|of|von)\s*\d{1,3})?\s*[)\]]?\s*$", re.IGNORECASE)
 BRACKETS = re.compile(r"\([^)]*\)|\[[^\]]*\]")
+NARRATED = re.compile(r"\b(gelesen|gesprochen|erzählt|read|narrated) (von|by)\b", re.IGNORECASE)
 CHECK_SCAN_S = 60  # how often Lyrion is asked whether its library changed
 TRACK_INTERVAL_S = 15
 RESUME_MIN_S = 10  # places below this start from the beginning
@@ -65,8 +66,10 @@ def bare_title(title: str) -> str:
 
 
 def is_named(names: Iterable[tuple[str, str]], artist: str | None, album: str | None) -> bool:
-    """Is this one of the books? ListenBrainz credits "Howard Marks gelesen von Alan Bangs" where the
+    """Is this one of the books, or plainly some other audiobook? ListenBrainz credits "Howard Marks gelesen von Alan Bangs" where the
     files say "Alan Bangs": one name has to be in the other."""
+    if NARRATED.search(artist or "") or GENRE.search(album or ""):  # heard in another app, not in the library
+        return True
     if not artist or not album:
         return False
     who, title = f" {artist_key(artist)} ", bare_title(album)

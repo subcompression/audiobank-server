@@ -3,6 +3,7 @@ history – linked to the library where possible. One response shape for both (s
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -14,9 +15,10 @@ from app.providers.base import ProviderError, RateLimitedError
 from app.providers.matching import normalize
 from app.services import listening
 from app.services.audiobooks import is_named
-from app.services.user_stats import RANGES, TOP_N, UserNotFoundError
+from app.services.user_stats import GENRE_ARTISTS, RANGES, TOP_N, TOP_TRACKS, UserNotFoundError, without
 
 router = APIRouter(tags=["me"])
+log = logging.getLogger(__name__)
 
 
 @router.get("/api/me/stats")
@@ -37,17 +39,26 @@ async def my_stats(request: Request, range: str = Query("this_month", pattern="^
         counts = listening.listenbrainz_counts(data["activity"], unit)
         period = listening.period(range, now, first_year=listening.first_year(counts))
         books = await request.app.state.audiobooks.names()
-
+        try:
+            # nothing to correct while ListenBrainz has no statistics for the range
+            listens = await stats.listens(period.previous_start) if data["activity"] or data["artists"] else []
+        except ProviderError as exc:  # then only the lists are without audiobooks
+            log.info("listens for the audiobook filter: %r", exc)
+            listens = []
+        data, heard = without(
+            data, listens, lambda artist, album: is_named(books, artist, album), start=period.start,
+            bucket=lambda at: listening.bucket_key(datetime.fromtimestamp(at, UTC), unit))
+        counts = {k: max(0, n - heard[k]) for k, n in counts.items()}
         result = {
             "configured": True, "source": "listenbrainz", "user": stats.user, "profile_url": stats.profile_url,
             "listen_count_all": data["listen_count"], "last_updated": data["last_updated"],
             "total_artists": data["total_artists"],
             "activity": listening.activity(period, counts, now) if data["activity"] else None,
-            "artists": [{**a, "cover": listening.caa_cover("artist", a["mbid"])} for a in data["artists"]],
+            "artists": [{**a, "cover": listening.caa_cover("artist", a["mbid"])} for a in data["artists"][:GENRE_ARTISTS]],
             "albums": [{**r, "cover": listening.caa_cover("release-group", r["release_group_mbid"])}
-                       for r in data["albums"] if not is_named(books, r["artist_credit"], r["title"])],
-            "tracks": [{**t, "cover": listening.caa_cover("release", t["release_mbid"])} for t in data["tracks"]
-                       if not is_named(books, t["artist"], t["album"])],
+                       for r in data["albums"][:TOP_N]],
+            "tracks": [{**t, "cover": listening.caa_cover("release", t["release_mbid"])}
+                       for t in data["tracks"][:TOP_TRACKS]],
         }
     else:
         async with sm() as session:
