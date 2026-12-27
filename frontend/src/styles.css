@@ -1203,3 +1203,9 @@ summary { min-height: var(--tap); padding: var(--s3) 0; }
 .light-toggle { flex: none; align-self: center; border: 0; background: none; cursor: pointer; color: var(--link); white-space: nowrap; }
 .cd-month { color: var(--text-2); }
 .action > svg { margin-right: calc(5ch - 20px); } /* drawn icons as wide as the typed ones */
+/* ---------------------------------------------------------- audiobooks */
+.book-card { position: relative; min-width: 0; }
+.book-card .pod-play { display: grid; place-items: center; padding: 0; }
+.book-card .pod-progress { max-width: none; }
+.book-at { margin: var(--s3) 0 0; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.book-hint { margin-top: var(--s6); }

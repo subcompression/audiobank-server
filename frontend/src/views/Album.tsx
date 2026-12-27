@@ -1,17 +1,18 @@
-import { notify, usePlayer } from "../components/notify";
+import { attempt, notify, usePlayer } from "../components/notify";
 import { HeroLoading, ListLoading, Problem } from "../components/States";
 import { Fragment, useCallback, useState } from "react";
 import { api, coverUrl, imageUrl } from "../api";
 import { ArtistLinks, Row } from "../components/ArtistLink";
 import { Cover } from "../components/Cover";
 import { CreditPeople, FileCredits, Reviews, SourceLine, Studios } from "../components/Editorial";
-import { Check, NavPlaylist, NextUp, Play, Plus } from "../components/icons";
+import { Check, NavBook, NavPlaylist, NextUp, Play, Plus } from "../components/icons";
 import { duration } from "../format";
 import { href, usePageState } from "../router";
 import { useAsync, useEditorialPolling, useZone } from "../state";
 import type { AlbumView, TidalItem, Track } from "../types";
 import { MyListens } from "../components/MyListens";
 import { SOURCE_NAMES } from "../components/VersionBadge";
+import { AudiobookView } from "./Audiobooks";
 import { labelHref } from "./Label";
 import { OfflineButton } from "../components/OfflineButton";
 import { LaterButton } from "../components/LaterButton";
@@ -99,6 +100,8 @@ function AlbumPage({ editorial, deps, lmsAlbumId, tidal: tidalProp }: Props) {
   // on a TIDAL page the album's own library version is offered in the version switch, not shown
   const libId = lmsAlbumId ?? (tidal ? null : album?.lms_album_id) ?? null;
   const versionsOf = libId ?? album?.lms_album_id ?? null;
+  const book = useAsync((s) => (libId != null ? api.audiobookOfAlbum(libId, s) : Promise.resolve({ id: null })),
+    [libId], `album-book-${libId}`);
   const tracks = useAsync(
     (s) => (libId != null ? api.albumTracks(libId, s) : Promise.resolve([] as Track[])),
     [libId], `album-tracks-${libId}`,
@@ -111,6 +114,7 @@ function AlbumPage({ editorial, deps, lmsAlbumId, tidal: tidalProp }: Props) {
   const [more, setMore] = usePageState("more", false);
   const pickPlaylist = usePlaylistPicker();
 
+  if (book.data?.id) return <AudiobookView id={book.data.id} />;
   if (loading && !album) return <HeroLoading />;
   if (!album) return <div className="page"><Problem error={error ?? ""} retry={reload} /></div>;
 
@@ -188,6 +192,11 @@ function AlbumPage({ editorial, deps, lmsAlbumId, tidal: tidalProp }: Props) {
                 album.title)}>
                 <NavPlaylist /> Zur Playlist
               </button>
+            )}
+            {libId != null && !fromTidal && (
+              <button type="button" className="btn" onClick={async () => {
+                if (await attempt(() => api.markAudiobook(libId, true), "Steht jetzt bei den Hörbüchern")) book.reload();
+              }}><NavBook /> Als Hörbuch behandeln</button>
             )}
             {libId != null && !fromTidal && <OfflineButton albumId={libId} />}
             {fromTidal && tidal?.url?.startsWith("tidal://album:") && <LibraryButton url={tidal.url} />}

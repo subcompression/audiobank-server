@@ -336,8 +336,9 @@ class LMSClient:
         res = await self.request(SERVER, ["titles", 0, limit, f"artist_id:{int(contributor_id)}", f"tags:{TRACK_TAGS}"])
         return [Track.model_validate(t) for t in res.get("titles_loop", []) if t.get("id") is not None]
 
-    async def album_tracks(self, album_id: int) -> list[Track]:
+    async def album_tracks(self, album_id: int, *, discs: bool = False) -> list[Track]:
         res = await self.request(
-            SERVER, ["titles", 0, 500, f"album_id:{album_id}", "sort:tracknum", f"tags:{TRACK_TAGS}"]
+            SERVER, ["titles", 0, 500, f"album_id:{album_id}", "sort:tracknum",
+                     f"tags:{TRACK_TAGS}{'i' if discs else ''}"]
         )
         return [Track.model_validate(t) for t in res.get("titles_loop", [])]

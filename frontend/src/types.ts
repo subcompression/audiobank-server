@@ -327,6 +327,29 @@ export interface Appearance {
   album: AlbumRef | null;
 }
 
+/** An audiobook: all its CDs as one, with the place where it was left. */
+export interface Audiobook {
+  id: string;
+  title: string;
+  author: string | null;
+  source: string;
+  artist_id: string | null;
+  year: number | null;
+  coverid: string | null;
+  album_ids: number[];
+  track_count: number;
+  duration_s: number;
+  elapsed_s: number;
+  finished: boolean;
+  track_index: number;
+  position_s: number;
+  listened_at: string | null;
+}
+
+export interface AudiobookDetail extends Audiobook {
+  tracks: { id: number | string; title: string | null; disc: number; tracknum: number | null; duration: number | null }[];
+}
+
 export interface LmsAlbum {
   /** only in "Am häufigsten wiedergegeben": titles played from it */
   plays?: number;

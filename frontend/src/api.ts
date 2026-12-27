@@ -1,5 +1,7 @@
 import type {
   AlbumVersions,
+  Audiobook,
+  AudiobookDetail,
   AlbumView,
   ArtistView,
   HomeView,
@@ -129,6 +131,14 @@ export const api = {
   groupPower: (id: string, on: boolean) => post(`/api/players/${pid(id)}/group/power`, { on }),
   mute: (id: string, muted?: boolean) => post(`/api/players/${pid(id)}/mute`, { muted: muted ?? null }),
   power: (id: string, on: boolean) => post(`/api/players/${pid(id)}/power`, { on }),
+  audiobooks: (signal?: AbortSignal) => get<Audiobook[]>("/api/audiobooks", signal),
+  audiobook: (id: string, signal?: AbortSignal) => get<AudiobookDetail>(`/api/audiobooks/${encodeURIComponent(id)}`, signal),
+  audiobookOfAlbum: (lmsAlbumId: number, signal?: AbortSignal) => get<{ id: string | null }>(`/api/audiobooks/album/${lmsAlbumId}`, signal),
+  markAudiobook: (lmsAlbumId: number, audiobook: boolean) =>
+    request<{ id: string | null }>("PUT", `/api/audiobooks/album/${lmsAlbumId}`, { audiobook }),
+  setAudiobookFinished: (id: string, finished: boolean) => post(`/api/audiobooks/${encodeURIComponent(id)}/state`, { finished }),
+  playAudiobook: (zone: string, id: string, index?: number) =>
+    post<{ ok: boolean; track_index: number; position_s: number }>(`/api/players/${pid(zone)}/audiobook`, { id, index: index ?? null }),
   playlists: (signal?: AbortSignal) => get<OwnPlaylist[]>("/api/playlists", signal),
   playlist: (id: number, signal?: AbortSignal) => get<OwnPlaylistDetail>(`/api/playlists/${id}`, signal),
   createPlaylist: (name: string, items: PlaylistItemIn[] = []) =>

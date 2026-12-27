@@ -20,6 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import PlayHistory
+from app.services.audiobooks import not_in_albums
 
 UNITS = {"this_week": "day", "this_month": "day", "this_year": "month", "all_time": "year"}
 TOP_N = 12
@@ -147,15 +148,17 @@ def first_year(counts: dict[str, int]) -> int | None:
 # ----------------------------------------------------------- own history
 
 
-async def local_overview(session: AsyncSession, range_: str, now: datetime) -> dict:
-    """The same numbers from Crate's play history (now: aware datetime in the wanted time zone)."""
+async def local_overview(session: AsyncSession, range_: str, now: datetime, books: set[int] = frozenset()) -> dict:
+    """The same numbers from Crate's play history (now: aware datetime in the wanted time zone).
+    books: Lyrion albums that are audiobooks and do not count."""
     tz: tzinfo = now.tzinfo or UTC
-    oldest = await session.scalar(select(PlayHistory.played_at).order_by(PlayHistory.played_at).limit(1))
+    oldest = await session.scalar(select(PlayHistory.played_at).where(not_in_albums(books))
+                                  .order_by(PlayHistory.played_at).limit(1))
     if oldest is None:
         return {"empty": True}
     oldest = _aware(oldest).astimezone(tz)
     p = period(range_, now, first_year=oldest.year)
-    query = select(PlayHistory).order_by(PlayHistory.played_at.desc())
+    query = select(PlayHistory).where(not_in_albums(books)).order_by(PlayHistory.played_at.desc())
     if p.previous_start is not None:
         query = query.where(PlayHistory.played_at >= p.previous_start.astimezone(UTC))
     rows = (await session.scalars(query)).all()

@@ -34,7 +34,7 @@ export function episodeDate(iso: string | null): string {
   return d.getFullYear() === today.getFullYear() ? day : `${day} ${d.getFullYear()}`;
 }
 
-function minutes(seconds: number): string {
+export function minutes(seconds: number): string {
   const m = Math.max(1, Math.round(seconds / 60));
   if (m < 60) return `${m} Min.`;
   const h = Math.floor(m / 60);

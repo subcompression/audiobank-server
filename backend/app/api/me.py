@@ -13,6 +13,7 @@ from app.db.models import Album, Artist
 from app.providers.base import ProviderError, RateLimitedError
 from app.providers.matching import normalize
 from app.services import listening
+from app.services.artist_groups import artist_key
 from app.services.user_stats import RANGES, TOP_N, UserNotFoundError
 
 router = APIRouter(tags=["me"])
@@ -35,6 +36,11 @@ async def my_stats(request: Request, range: str = Query("this_month", pattern="^
         unit = listening.UNITS[range]
         counts = listening.listenbrainz_counts(data["activity"], unit)
         period = listening.period(range, now, first_year=listening.first_year(counts))
+        books = await request.app.state.audiobooks.names()
+
+        def music(artist: str | None, album: str | None) -> bool:
+            return (artist_key(artist or ""), artist_key(album or "")) not in books
+
         result = {
             "configured": True, "source": "listenbrainz", "user": stats.user, "profile_url": stats.profile_url,
             "listen_count_all": data["listen_count"], "last_updated": data["last_updated"],
@@ -42,12 +48,14 @@ async def my_stats(request: Request, range: str = Query("this_month", pattern="^
             "activity": listening.activity(period, counts, now) if data["activity"] else None,
             "artists": [{**a, "cover": listening.caa_cover("artist", a["mbid"])} for a in data["artists"]],
             "albums": [{**r, "cover": listening.caa_cover("release-group", r["release_group_mbid"])}
-                       for r in data["albums"]],
-            "tracks": [{**t, "cover": listening.caa_cover("release", t["release_mbid"])} for t in data["tracks"]],
+                       for r in data["albums"] if music(r["artist_credit"], r["title"])],
+            "tracks": [{**t, "cover": listening.caa_cover("release", t["release_mbid"])} for t in data["tracks"]
+                       if music(t["artist"], t["album"])],
         }
     else:
         async with sm() as session:
-            local = await listening.local_overview(session, range, datetime.now().astimezone())
+            local = await listening.local_overview(session, range, datetime.now().astimezone(),
+                                                   await request.app.state.audiobooks.album_ids())
         if local.get("empty"):
             return {"configured": False, "source": "local", "range": range, "empty": True}
         result = {"configured": False, "source": "local", **local}

@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field, model_validator
 from app.deps import LMS, Bus, PlayerId, Zones
 from app.lms.client import LMSClient, LMSError
 from app.lms.models import Player, PlayerStatus, SyncGroup
+from app.services.audiobooks import AudiobookService
 from app.services.events import EventBus, LMSEvent
 from app.services.zones import VolumeLockedError, ZoneConfig, ZoneSettingsService
 
@@ -346,8 +347,22 @@ async def unsync(player_id: PlayerId, lms: LMS) -> dict:
     return OK
 
 
+async def play_if_book(service: AudiobookService, player_id: str, album_id: int, cmd: str) -> bool:
+    """An album that is an audiobook plays whole, all its CDs, and goes on where it was left."""
+    book = (await service.index()).by_album.get(album_id)
+    if book is None:
+        return False
+    if cmd == "load":
+        await service.play(player_id, book)
+    else:
+        await service.queue(player_id, book, cmd)
+    return True
+
+
 @router.post("/{player_id}/queue")
-async def queue_load(player_id: PlayerId, body: QueueLoadBody, lms: LMS) -> dict:
+async def queue_load(player_id: PlayerId, body: QueueLoadBody, lms: LMS, request: Request) -> dict:
+    if body.album_id and await play_if_book(request.app.state.audiobooks, player_id, body.album_id, body.cmd):
+        return OK
     ids = body.model_dump(exclude={"cmd"}, exclude_none=True)
     await lms.queue_control(player_id, body.cmd, **ids)
     return OK

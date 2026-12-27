@@ -25,6 +25,7 @@ import { SettingsView } from "./views/Settings";
 import { TidalBrowseView, TidalView } from "./views/Tidal";
 import { LibraryView } from "./views/Library";
 import { NowPlaying } from "./views/NowPlaying";
+import { AudiobooksView, AudiobookView } from "./views/Audiobooks";
 import { PodcastById, PodcastPreview, PodcastsView } from "./views/Podcasts";
 import { RadioView } from "./views/Radio";
 import { SearchView, Suggestions } from "./views/Search";
@@ -160,6 +161,10 @@ function view(route: Route, openZones: () => void) {
       return <RadioView key={`${route.source}|${route.node}`} source={route.source} node={route.node} title={route.title} q={route.q} />;
     case "offline":
       return <OfflineView />;
+    case "audiobooks":
+      return <AudiobooksView />;
+    case "audiobook":
+      return <AudiobookView key={route.id} id={route.id} />;
     case "podcasts":
       return <PodcastsView />;
     case "podcast":

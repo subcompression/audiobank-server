@@ -91,6 +91,7 @@ async def artist_albums(lms: LMS, groups: ArtistGroups, artist_id: int, sort: st
 
 @router.get("/albums", response_model=list[GroupedAlbum], response_model_by_alias=False)
 async def albums(
+    request: Request,
     lms: LMS,
     groups: Groups,
     artist_id: int | None = None,
@@ -116,6 +117,9 @@ async def albums(
         found.reverse()
     else:
         found = await lms.albums(artist_id=artist_id, query=q, sort=sort, start=start, limit=limit)
+    if sort == "random":  # rediscovering music; the other orders keep every album
+        books = await request.app.state.audiobooks.album_ids()
+        found = [a for a in found if a.id not in books]
     if not group:
         return [a.model_dump() | {"source": source_of(a), "group_key": version_key(a), "versions": [version_ref(a)]}
                 for a in found]
@@ -133,11 +137,12 @@ async def most_played_albums(request: Request, lms: LMS, desc: bool = True, limi
     # the album's current Lyrion id where the app knows the album (ids change after a full rescan)
     key = func.coalesce(DbAlbum.lms_album_id, PlayHistory.lms_album_id)
     plays = func.count(PlayHistory.id)
+    books = await request.app.state.audiobooks.album_ids()
     async with request.app.state.db_sessionmaker() as session:
         rows = (await session.execute(
             select(key, plays).select_from(PlayHistory)
             .outerjoin(DbAlbum, DbAlbum.id == PlayHistory.album_id)
-            .where(key.is_not(None)).group_by(key)
+            .where(key.is_not(None), key.not_in(books)).group_by(key)
             .order_by(plays.desc() if desc else plays.asc(), func.max(PlayHistory.played_at).desc())
             .limit(limit)
         )).all()

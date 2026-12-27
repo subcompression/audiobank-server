@@ -3,7 +3,7 @@ import { api } from "../api";
 import { href, type Route } from "../router";
 import { useAsync } from "../state";
 import {
-  Bookmark, Close, Gear, Menu, NavAlbum, NavArtist, NavDiscover, NavHome, NavNow, NavOffline, NavPlaylist, NavPodcast, NavRadio,
+  Bookmark, Close, Gear, Menu, NavAlbum, NavArtist, NavBook, NavDiscover, NavHome, NavNow, NavOffline, NavPlaylist, NavPodcast, NavRadio,
   NavStream, Plus, Search,
 } from "./icons";
 import { PLAYLISTS_CHANGED } from "./PlaylistPicker";
@@ -28,6 +28,7 @@ const LIBRARY: Item[] = [
   { href: "#/library", label: "Alben", icon: NavAlbum, active: (r) => r === "library" || r === "label" },
   { href: "#/artists", label: "Künstler", icon: NavArtist,
     active: (r) => r === "artists" || r === "artist" || r === "artist-lms" || r === "artist-name" },
+  { href: "#/audiobooks", label: "Hörbücher", icon: NavBook, active: (r) => r === "audiobooks" || r === "audiobook" },
   { href: "#/offline", label: "Offline-Alben", icon: NavOffline, active: (r) => r === "offline" },
 ];
 

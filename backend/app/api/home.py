@@ -32,6 +32,7 @@ from app.db.models import (
 )
 from app.providers.base import ProviderError
 from app.providers.matching import normalize
+from app.services.audiobooks import not_in_albums
 from app.services.enrichment import as_utc, now_utc
 
 router = APIRouter(tags=["home"])
@@ -69,7 +70,8 @@ def popularity_weight(listeners: int | None) -> float:
 
 
 async def discover_artists(
-    session: AsyncSession, limit: int, popularity: Callable[[list[str]], Awaitable[dict]] | None = None
+    session: AsyncSession, limit: int, popularity: Callable[[list[str]], Awaitable[dict]] | None = None,
+    books: set[int] = frozenset(),
 ) -> tuple[list[dict], int]:
     """Artists you don't have yet, ranked by how many of your artists point to them (ListenBrainz).
 
@@ -97,7 +99,8 @@ async def discover_artists(
     since = now_utc() - timedelta(days=PLAYED_DAYS)
     plays = Counter(
         name_key(n) for n in (await session.scalars(
-            select(PlayHistory.artist).where(PlayHistory.played_at >= since, PlayHistory.artist.is_not(None))
+            select(PlayHistory.artist).where(PlayHistory.played_at >= since, PlayHistory.artist.is_not(None),
+                                             not_in_albums(books))
         )).all() if n
     )
     taste = {aid: 1.0 + math.log1p(plays.get(name_key(name), 0)) for aid, name, _ in library}
@@ -146,7 +149,7 @@ GENRE_TOP_ARTISTS = 5
 GENRE_MAX_SHARE = 0.06  # a tag on more than this share of the library is an umbrella, not a genre of yours
 
 
-async def genres_for_you(session: AsyncSession, limit: int) -> list[dict]:
+async def genres_for_you(session: AsyncSession, limit: int, books: set[int] = frozenset()) -> list[dict]:
     """The genres you listen to most, specific ones first: each of your artists' tags counts by
     how much you played the artist this year (owning it counts a little), and tags that half the
     library carries ("rock", "singer-songwriter") are weighed down by how common they are.
@@ -159,7 +162,8 @@ async def genres_for_you(session: AsyncSession, limit: int) -> list[dict]:
     since = now_utc() - timedelta(days=PLAYED_DAYS)
     plays = Counter(
         name_key(n) for n in (await session.scalars(
-            select(PlayHistory.artist).where(PlayHistory.played_at >= since, PlayHistory.artist.is_not(None))
+            select(PlayHistory.artist).where(PlayHistory.played_at >= since, PlayHistory.artist.is_not(None),
+                                             not_in_albums(books))
         )).all() if n
     )
     tags: dict[int, list[tuple[str, int]]] = {}
@@ -219,8 +223,9 @@ async def genres_for_you(session: AsyncSession, limit: int) -> list[dict]:
 
 @router.get("/api/home/genres")
 async def home_genres(request: Request, limit: int = Query(8, ge=1, le=24)) -> list[dict]:
+    books = await request.app.state.audiobooks.album_ids()
     async with request.app.state.db_sessionmaker() as session:
-        return await genres_for_you(session, limit)
+        return await genres_for_you(session, limit, books)
 
 
 STREAM_SCHEMES = {"tidal": "tidal", "qobuz": "qobuz", "spotify": "spotify", "deezer": "deezer"}
@@ -303,6 +308,7 @@ async def home(
     releases: int = Query(150, ge=1, le=300),
     discover: int = Query(24, ge=1, le=100),
 ) -> dict:
+    books = await request.app.state.audiobooks.album_ids()
     async with request.app.state.db_sessionmaker() as session:
         plays = (
             await session.scalars(select(PlayHistory).order_by(PlayHistory.played_at.desc()).limit(HISTORY_SCAN))
@@ -363,7 +369,7 @@ async def home(
 
         context = request.app.state.providers.context
         discover_items, based_on = await discover_artists(
-            session, discover, getattr(context, "cached_popularity", None)
+            session, discover, getattr(context, "cached_popularity", None), books
         )
 
     svc = getattr(request.app.state, "releases", None)

@@ -403,3 +403,27 @@ class PlaylistItem(Base):
     duration: Mapped[float | None] = mapped_column(Float)
 
     playlist: Mapped[Playlist] = relationship(back_populates="items")
+
+class AudiobookMark(Base):
+    """The listener's own word on whether an album is an audiobook; without one its genre decides.
+    Kept by artist and title, because Lyrion's album ids change with a full rescan."""
+
+    __tablename__ = "audiobook_marks"
+
+    album_key: Mapped[str] = mapped_column(String(1600), primary_key=True)
+    title: Mapped[str] = mapped_column(String(512))  # as Lyrion spells it, to find the album again
+    is_book: Mapped[bool] = mapped_column(Boolean)
+    marked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AudiobookPlace(Base):
+    """Where an audiobook was left, in whatever room that was."""
+
+    __tablename__ = "audiobook_places"
+
+    book_key: Mapped[str] = mapped_column(String(1600), primary_key=True)
+    track_url: Mapped[str] = mapped_column(String(2048))
+    track_index: Mapped[int] = mapped_column(Integer)  # in the whole book, if the file has moved
+    position_s: Mapped[int] = mapped_column(Integer)
+    finished: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    listened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

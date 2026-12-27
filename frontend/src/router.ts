@@ -30,6 +30,8 @@ export type Route =
   | { name: "genre"; tag: string }
   | { name: "offline" }
   | { name: "radio"; source: string | null; node: string | null; title: string; q: string }
+  | { name: "audiobooks" }
+  | { name: "audiobook"; id: string }
   | { name: "podcasts" }
   | { name: "podcast"; id: number }
   | { name: "podcast-preview"; url: string; image: string | null }
@@ -78,6 +80,10 @@ export function parse(hash: string): Route {
       return { name: "search", q: params.get("q") ?? "" };
     case "offline":
       return { name: "offline" };
+    case "audiobooks":
+      return { name: "audiobooks" };
+    case "audiobook":
+      return parts[1] ? { name: "audiobook", id: parts[1] } : { name: "audiobooks" };
     case "podcasts":
       return { name: "podcasts" };
     case "podcast":

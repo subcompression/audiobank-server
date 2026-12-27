@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api import (
+    audiobooks,
     autoplay,
     concert_settings,
     covers,
@@ -51,6 +52,7 @@ from app.providers.http import ProviderHttp
 from app.providers.public_only import PublicOnly
 from app.services.access_key import load_or_create
 from app.services.artist_groups import ArtistGroups
+from app.services.audiobooks import AudiobookService
 from app.services.concerts import ConcertService
 from app.services.enrichment import EnrichmentService
 from app.services.events import EventBus
@@ -68,13 +70,15 @@ log = logging.getLogger(__name__)
 
 
 async def _dispatch_events(
-    bus: EventBus, zones: ZoneSettingsService, enrichment: EnrichmentService, podcasts: PodcastService
+    bus: EventBus, zones: ZoneSettingsService, enrichment: EnrichmentService, podcasts: PodcastService,
+    audiobook_service: AudiobookService,
 ) -> None:
     """Route LMS events to services that react to them (fixed volume, now-playing enrichment)."""
     queue = bus.subscribe(maxsize=1000)
     while True:
         event = await queue.get()
-        for handler in (zones.handle_event, enrichment.handle_event, podcasts.handle_event):
+        for handler in (zones.handle_event, enrichment.handle_event, podcasts.handle_event,
+                        audiobook_service.handle_event):
             enrichment.spawn(handler(event))
 
 
@@ -136,6 +140,8 @@ def create_app(
         podcast_service = PodcastService(sessionmaker, lms_client, settings.data_dir,
                                          transport=provider_transport or PublicOnly())
         app.state.podcasts = podcast_service
+        audiobook_service = AudiobookService(sessionmaker, lms_client)
+        app.state.audiobooks = audiobook_service
 
         tasks: list[asyncio.Task] = []
         if settings.lms_events_enabled:
@@ -145,8 +151,9 @@ def create_app(
                 password=settings.lms_password.get_secret_value() if settings.lms_password else None,
             )
             tasks.append(asyncio.create_task(listener.run(), name="lms-cli"))
-            tasks.append(asyncio.create_task(_dispatch_events(bus, zones, enrichment, podcast_service), name="events"))
+            tasks.append(asyncio.create_task(_dispatch_events(bus, zones, enrichment, podcast_service, audiobook_service), name="events"))
             tasks.append(asyncio.create_task(podcast_service.track_loop(), name="podcast-positions"))
+            tasks.append(asyncio.create_task(audiobook_service.track_loop(), name="audiobook-places"))
             tasks.append(asyncio.create_task(phone_clock.run(bus), name="phone-clock"))
         if settings.background_enabled:
             tasks.append(asyncio.create_task(enrichment.run_worker(), name="enrichment"))
@@ -167,6 +174,7 @@ def create_app(
             for task in tasks:
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await task
+            await audiobook_service.aclose()
             await lms_client.aclose()
             await http.aclose()
             await podcast_service.aclose()
@@ -192,7 +200,7 @@ def create_app(
     async def _lms_error(_: Request, exc: LMSError):
         return JSONResponse(status_code=502, content={"detail": str(exc)})
 
-    for module in (health, players, autoplay, lms, library, labels, later, search, suggest, genres, editorial, home, covers, me, mixes, phone, offline, radio, podcasts, saved_concerts, concert_settings, server_settings, library_cleanup, playlists, voice):
+    for module in (health, players, autoplay, lms, library, labels, later, search, suggest, genres, editorial, home, covers, me, mixes, phone, offline, radio, podcasts, audiobooks, saved_concerts, concert_settings, server_settings, library_cleanup, playlists, voice):
         app.include_router(module.router)
 
     mount_frontend(app, settings.frontend_dir)

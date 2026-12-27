@@ -28,6 +28,7 @@ from app.db.models import Artist, ArtistSimilar, NewRelease, PlayHistory
 from app.deps import LMS, PlayerId
 from app.lms.models import Track
 from app.providers.base import ProviderError
+from app.services.audiobooks import not_in_albums
 from app.services.enrichment import now_utc
 
 router = APIRouter(tags=["mixes"])
@@ -58,14 +59,16 @@ def _today() -> str:
     return now_utc().date().isoformat()
 
 
-async def _seed_pool(session: AsyncSession, *, library_only: bool = True) -> list[Artist]:
+async def _seed_pool(session: AsyncSession, *, library_only: bool = True,
+                     books: set[int] = frozenset()) -> list[Artist]:
     """Artists you played most in the last months, most played first. Mixes need your own files
     (library_only); the daily pick works for anything you listened to, streamed ones included."""
     since = now_utc() - timedelta(days=RECENT_DAYS)
     names = Counter(
         n.strip().casefold()
         for n in (await session.scalars(
-            select(PlayHistory.artist).where(PlayHistory.played_at >= since, PlayHistory.artist.is_not(None))
+            select(PlayHistory.artist).where(PlayHistory.played_at >= since, PlayHistory.artist.is_not(None),
+                                             not_in_albums(books))
         )).all()
         if n and n.strip()
     )
@@ -121,8 +124,8 @@ def _ref(a: Artist) -> dict:
     return {"id": a.id, "name": a.name, "mbid": a.mbid}
 
 
-async def _todays_mixes(session: AsyncSession, day: str) -> list[dict]:
-    pool = await _seed_pool(session)
+async def _todays_mixes(session: AsyncSession, day: str, books: set[int] = frozenset()) -> list[dict]:
+    pool = await _seed_pool(session, books=books)
     rng = random.Random(f"mixes-{day}")
     order = sorted(pool, key=lambda a: rng.random() / (1 + pool.index(a) * 0.15), reverse=True)
     out: list[dict] = []
@@ -138,24 +141,27 @@ async def _todays_mixes(session: AsyncSession, day: str) -> list[dict]:
 @router.get("/api/mixes")
 async def mixes(request: Request) -> dict:
     day = _today()
+    books = await request.app.state.audiobooks.album_ids()
     async with request.app.state.db_sessionmaker() as session:
-        out = await _todays_mixes(session, day)
+        out = await _todays_mixes(session, day, books)
         picked: dict[str, dict] | None = getattr(request.app.state, "daily_pick", None)
         if picked is None:
             picked = request.app.state.daily_pick = {}
         daily = picked.get(day)
         if daily is None:
             popularity = getattr(request.app.state.providers.context, "cached_popularity", None)
-            daily, complete = await _daily_pick(session, await _seed_pool(session, library_only=False), day, popularity)
+            pool = await _seed_pool(session, library_only=False, books=books)
+            daily, complete = await _daily_pick(session, pool, day, popularity)
             if complete and daily is not None:  # the day's pick stays; one made with gaps is made again
                 picked.clear()
                 picked[day] = daily
     return {"date": day, "mixes": out, "daily": daily}
 
 
-async def draw_tracks(lms, members: list[Artist], rng: random.Random) -> list[Track]:
-    """Tracks of these artists from the library, the same share of each, interleaved."""
+async def draw_tracks(lms, members: list[Artist], rng: random.Random, books: set[int] = frozenset()) -> list[Track]:
+    """Tracks of these artists from the library, the same share of each, interleaved; no audiobooks."""
     per_artist = await asyncio.gather(*(lms.artist_tracks(a.lms_contributor_id) for a in members if a.lms_contributor_id))
+    per_artist = [[t for t in tracks if t.album_id not in books] for tracks in per_artist]
     quota = math.ceil(MIX_TRACKS / max(1, len(per_artist)))
     picks = [rng.sample(t, min(quota, len(t))) for t in per_artist]
     return interleave(picks)[:MIX_TRACKS]
@@ -164,13 +170,14 @@ async def draw_tracks(lms, members: list[Artist], rng: random.Random) -> list[Tr
 async def _mix(request: Request, lms, seed_id: int) -> tuple[dict, list[Track]]:
     """One mix with its tracks: drawn per artist and interleaved; the same day gives the same mix."""
     day = _today()
+    books = await request.app.state.audiobooks.album_ids()
     async with request.app.state.db_sessionmaker() as session:
         seed = await session.get(Artist, seed_id)
         if seed is None or not seed.lms_contributor_id:
             raise HTTPException(404, "Diesen Mix gibt es nicht")
         members = await mix_artists(session, seed)
-        number = next((m["number"] for m in await _todays_mixes(session, day) if m["seed"]["id"] == seed.id), None)
-    tracks = await draw_tracks(lms, members, random.Random(f"mix-{day}-{seed.id}"))
+        number = next((m["number"] for m in await _todays_mixes(session, day, books) if m["seed"]["id"] == seed.id), None)
+    tracks = await draw_tracks(lms, members, random.Random(f"mix-{day}-{seed.id}"), books)
     info = {"date": day, "number": number, "seed": _ref(seed), "artists": [_ref(a) for a in members]}
     return info, tracks
 

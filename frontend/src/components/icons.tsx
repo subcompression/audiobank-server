@@ -58,6 +58,7 @@ export const NavStream = line("M3 12c1.5-4 3-4 4.5 0s3 4 4.5 0 3-4 4.5 0 3 4 4.5
 export const NavRadio = line("M12 11.2a.8.8 0 1 1 0 1.6.8.8 0 0 1 0-1.6z", "M8.5 8.5a5 5 0 0 0 0 7", "M15.5 8.5a5 5 0 0 1 0 7",
   "M5.6 5.6a9 9 0 0 0 0 12.8", "M18.4 5.6a9 9 0 0 1 0 12.8");
 export const NavPodcast = line("M12 3.5a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0v-5a3 3 0 0 1 3-3z", "M5.5 11a6.5 6.5 0 0 0 13 0", "M12 17.5v3");
+export const NavBook = line("M12 6.5c-1.8-1.3-4.5-1.8-8-1.5v13c3.5-.3 6.2.2 8 1.5 1.8-1.3 4.5-1.8 8-1.5V5c-3.5-.3-6.2.2-8 1.5z", "M12 6.5v13");
 export const NavAlbum = line("M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17z", "M12 9.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5z");
 export const NavArtist = line("M12 4a3.8 3.8 0 1 1 0 7.6A3.8 3.8 0 0 1 12 4z", "M4.5 20a7.5 7.5 0 0 1 15 0");
 export const NavOffline = line("M12 4v11", "M7.5 10.5 12 15l4.5-4.5", "M5 19.5h14");

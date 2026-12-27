@@ -17,6 +17,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from app.api.players import play_if_book
 from app.api.search import Tidal
 from app.db.models import Album
 from app.deps import LMS, PlayerId
@@ -106,7 +107,8 @@ async def play_album_by_name(player_id: PlayerId, body: AlbumByNameBody, request
         )).all()
     lms_id = best_local([(r[0], r[1], r[2]) for r in rows], body.artist, body.title)
     if lms_id is not None:
-        await lms.queue_control(player_id, body.cmd, album_id=lms_id)
+        if not await play_if_book(request.app.state.audiobooks, player_id, lms_id, body.cmd):
+            await lms.queue_control(player_id, body.cmd, album_id=lms_id)
         return {"ok": True, "source": "library", "lms_album_id": lms_id}
     try:
         album = await tidal.find_album(body.artist, body.title)

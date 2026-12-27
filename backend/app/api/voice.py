@@ -172,7 +172,7 @@ async def _play(body: VoicePlayBody, request: Request, lms: LMSClient, zones: Zo
 
     found = {"artist": name, "room": player.name, "player_id": player.playerid}
     if radio is None:
-        tracks = await draw_tracks(lms, members, random.Random())
+        tracks = await draw_tracks(lms, members, random.Random(), await request.app.state.audiobooks.album_ids())
         if not tracks:
             return _no("no_music", f"Zu {name} habe ich keine Musik gefunden.", **found)
         if body.play:
