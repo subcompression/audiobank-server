@@ -34,6 +34,7 @@ Nur ein falscher Schlüssel (401) und eine unvollständige Anfrage (422) sind Fe
 audiobank legt ihn beim ersten Start an, nur für den eigenen Benutzer lesbar:
 
 ```bash
+docker compose exec audiobank cat /data/voice_key.txt  # fertiges Image, im Ordner mit der docker-compose.yml
 cat /opt/audiobank/data/backend/voice_key.txt          # Live
 cat /opt/audiobank-dev/data/dev/backend/voice_key.txt  # Entwicklung
 ```

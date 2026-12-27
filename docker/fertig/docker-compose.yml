@@ -1,0 +1,65 @@
+# audiobank und Lyrion mit fertigen Images, für Linux mit Docker (PC, NUC, Raspberry Pi mit 64 Bit).
+#   1. Unten den Musikordner eintragen.
+#   2. docker compose up -d
+#   Lyrion: http://<Rechner>:9000    audiobank: http://<Rechner>:8000
+# Neue Fassung holen: docker compose pull && docker compose up -d
+#
+# Nur im Heimnetz betreiben und keinen Port im Router freigeben: audiobank hat keine Anmeldung.
+
+# Der Ordner mit deiner Musik. Er wird nur gelesen. Gibt es ihn nicht, startet nichts.
+x-musikordner: &musikordner /pfad/zu/deiner/musik
+
+name: audiobank-server
+
+services:
+  # Läuft Lyrion schon woanders: diesen Block löschen und unten LMS_URL ändern.
+  lms:
+    image: lmscommunity/lyrionmusicserver:stable
+    network_mode: host  # nur so finden die Lautsprecher den Server
+    restart: unless-stopped
+    environment:
+      TZ: Europe/Berlin
+      HTTP_PORT: 9000
+    volumes:
+      - lyrion:/config
+      - playlists:/playlist
+      - type: bind
+        source: *musikordner
+        target: /music
+        read_only: true
+        bind:
+          create_host_path: false
+
+  audiobank:
+    image: ghcr.io/subcompression/audiobank-server:latest
+    restart: unless-stopped
+    environment:
+      # Deine E-Mail-Adresse. MusicBrainz und Wikipedia verlangen sie bei jeder Abfrage. Mit "unset" fehlen
+      # Bewertungen aus Wikipedia und Konzerte aus MusicBrainz.
+      CONTACT: unset
+      LMS_URL: http://host.docker.internal:9000
+      TZ: Europe/Berlin
+      DATABASE_URL: sqlite+aiosqlite:////data/audiobank.db
+      DATA_DIR: /data
+      MUSIC_PATH: /music
+      # Weitere Einstellungen: .env.example im Repository, hier in derselben Form eintragen
+    volumes:
+      - daten:/data
+      - type: bind
+        source: *musikordner
+        target: /music
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "8000:8000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    sysctls:
+      # Kleiner Empfangspuffer: sonst liegen Minuten an Ton zwischen Lyrion und dem Browser als Player
+      net.ipv4.tcp_rmem: 4096 16384 65536
+
+volumes:
+  daten:
+  lyrion:
+  playlists:

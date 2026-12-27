@@ -26,11 +26,52 @@ Konten und Zugänge bringt jeder selbst mit; es gelten die Bedingungen des jewei
 [Bene Riobó](https://commons.wikimedia.org/wiki/User:Beninho), [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0),
 zugeschnitten. Alle Nachweise: [docs/bilder](docs/bilder/README.md).</sub>
 
-## Schnellstart (NUC / Linux)
+## Systemvoraussetzungen
 
-Ausführlich, mit Musikplatte, Umzug und Entwicklungsversion: [docs/NUC.md](docs/NUC.md)
+| | |
+|---|---|
+| Rechner | läuft im Heimnetz durch, 64 Bit: PC oder NUC (amd64) oder Raspberry Pi 4/5 (arm64) |
+| System | Linux mit [Docker](https://docs.docker.com/engine/install/) und Compose. Docker Desktop unter Windows und macOS ist nicht geprüft |
+| Arbeitsspeicher | 4 GB empfohlen |
+| Speicherplatz | 10 GB frei, dazu die Musik |
+| Musik | ein Ordner auf dem Rechner, auch eine USB-Platte. Er wird nur gelesen |
+| Lautsprecher | alles, was Lyrion ansteuert, zum Beispiel Squeezebox, Squeezelite und mit Plugins UPnP-Geräte. Oder der Browser selbst |
+| Lyrion | ist dabei. Ein vorhandenes geht auch, geprüft mit 9.1.2 |
+| Browser | Chrome oder Edge ab 111, Safari ab 16.4, Firefox ab 121 |
+| Android-App | ab Android 8, freiwillig |
+| Freie Ports | 8000 (audiobank), 9000, 9090 und 3483 (Lyrion) |
+| Internet | für Texte, Bilder, Konzerte, Podcasts und TIDAL. Die eigene Musik spielt ohne |
+
+Gemessen auf einem NUC mit rund 2900 Alben: audiobank belegt im Leerlauf etwa 250 MB Arbeitsspeicher, Lyrion etwa 650 MB; beim
+Einlesen der Musik ist es mehr. Die Images brauchen 1,3 GB Platz, Datenbank, Bilder und Zwischenspeicher zusammen knapp 4 GB. Das Image
+für den Raspberry Pi ist bisher nur in einer Emulation geprüft, nicht auf einem echten Gerät.
+
+## Installieren
+
+Läuft auf dem Rechner schon ein Lyrion, lies erst den letzten Punkt.
 
 ```bash
+mkdir audiobank && cd audiobank
+curl -fLO https://raw.githubusercontent.com/subcompression/audiobank-server/main/docker/fertig/docker-compose.yml
+nano docker-compose.yml       # Musikordner eintragen, am besten auch CONTACT
+docker compose up -d
+```
+
+1. `http://<IP des Rechners>:9000` öffnen und Lyrion einrichten: Musikordner `/music`, Wiedergabelisten `/playlist`.
+2. Wenn Lyrion die Musik eingelesen hat, `http://<IP des Rechners>:8000` öffnen. Das ist audiobank.
+
+- **Neue Fassung:** `docker compose pull && docker compose up -d`. Deine Daten bleiben erhalten.
+- **Daten:** liegen in Docker-Volumes. `docker compose down` lässt sie stehen, `docker compose down -v` löscht sie.
+- **Der Browser als Lautsprecher spielt erst nach langer Pause:**
+  `echo 'net.ipv4.tcp_wmem = 4096 16384 65536' | sudo tee /etc/sysctl.d/90-audiobank.conf && sudo sysctl --system`
+- **Lyrion läuft schon:** in der Datei den Block `lms` löschen und `LMS_URL` anpassen.
+
+### Selbst bauen
+
+Für eigene Änderungen, HTTPS oder eine Entwicklungsversion daneben. Ausführlich, mit Musikplatte und Umzug: [docs/NUC.md](docs/NUC.md)
+
+```bash
+git clone https://github.com/subcompression/audiobank-server.git && cd audiobank-server
 ./docker/einrichten.sh        # legt .env und die Datenordner an
 nano .env                     # MUSIC_DIR und CONTACT eintragen
 docker compose up -d --build  # audiobank und Lyrion (Host-Netz, Musik nur lesend)
@@ -38,7 +79,14 @@ docker compose up -d --build  # audiobank und Lyrion (Host-Netz, Musik nur lesen
 
 Läuft Lyrion schon woanders: in `.env` `COMPOSE_PROFILES=` leeren und `LMS_URL` eintragen.
 
-Danach im Browser (Handy, Tablet, Laptop – egal welches Gerät im LAN):
+### Neue Fassung veröffentlichen
+
+`APP_VERSION` in `backend/app/config.py` erhöhen und auf GitHub ein Tag mit derselben Nummer anlegen, zum Beispiel `v1.2.3`.
+[GitHub](.github/workflows/image.yml) baut und prüft dann das Image für amd64 und arm64 und stellt es bereit.
+
+## Benutzen
+
+Im Browser (Handy, Tablet, Laptop – egal welches Gerät im LAN):
 
 - **`http://<NUC-IP>:8000/`** – die App (Now Playing, Bibliothek, Suche, Zonen).
 - **`http://<NUC-IP>:8000/docs`** – interaktive API-Oberfläche: Endpunkt aufklappen → *Try it out* → Werte eintragen → *Execute*.
@@ -79,7 +127,7 @@ Player-ID aus `GET /api/players` nehmen, dann in `/docs` bei `PUT /api/players/{
 ### TIDAL einrichten
 
 1. In LMS: *Einstellungen → Plugins* → **TIDAL** installieren, im Plugin-Einstellungsdialog das Konto verbinden.
-2. Optional in `.env`: `TIDAL_PLAYER_ID=<MAC des Players>` – dessen TIDAL-Konto wird für die Suche benutzt (sonst der erste verbundene Player).
+2. Optional in `.env` (beim fertigen Image in der `docker-compose.yml`): `TIDAL_PLAYER_ID=<MAC des Players>` – dessen TIDAL-Konto wird für die Suche benutzt (sonst der erste verbundene Player).
 3. `GET /api/tidal/status` muss `"status": "ok"` liefern. Sonst steht im `detail`, was fehlt (`not_installed`, `not_configured`, `no_player`).
 4. Für Hi-Res: im Plugin Qualität *Lossless/HiRes* wählen (Standard *High* = AAC).
 
@@ -99,15 +147,24 @@ Zusätzlich möglich: MusicBrainz (`CONTACT`) und der eigene Songkick-Kalender (
 
 Die App läuft in jedem Browser unter `http://<NUC-IP>:8000/`. **Installieren** (Startbildschirm-Icon, Vollbild, Offline-Shell) erlaubt Android-Chrome aber nur über **HTTPS**:
 
-1. In `.env` `COMPOSE_PROFILES=lms,https` setzen, dann `docker compose up -d` – Caddy vor dem Backend, `https://<NUC-IP>:8443`.
+1. Geht nur, wenn du [selbst baust](#selbst-bauen): in `.env` `COMPOSE_PROFILES=lms,https` setzen, dann `docker compose up -d` – Caddy vor dem Backend, `https://<NUC-IP>:8443`.
 2. Caddys lokale Root-CA `data/caddy/caddy/pki/authorities/local/root.crt` aufs Handy kopieren → *Einstellungen › Sicherheit › Verschlüsselung › Zertifikat installieren › CA-Zertifikat*.
 3. `https://<NUC-IP>:8443` in Chrome öffnen → Menü › *App installieren*.
 
 Ohne HTTPS funktioniert alles genauso, nur eben als Browser-Tab.
 
-## Sprachsteuerung
+## Home Assistant
 
-Home Assistant kann Musik anfordern („Spiel was wie Nick Drake im Wohnzimmer“): [docs/HOME_ASSISTANT.md](docs/HOME_ASSISTANT.md).
+audiobank lässt sich mit [Home Assistant](https://www.home-assistant.io/) verbinden und spielt dann auf Zuruf:
+
+> „Spiel was wie Nick Drake im Wohnzimmer“
+
+audiobank stellt dazu bis zu 50 Titel vom Künstler und von ähnlichen aus deiner Sammlung zusammen und startet sie im
+genannten Raum. Reicht die Sammlung nicht, nimmt es das TIDAL-Radio. Auch ungenau verstandene Namen werden erkannt, und die Antwort
+kommt als Satz zum Vorlesen zurück. Es geht eingetippt in Assist oder gesprochen, wenn Home Assistant dafür eingerichtet ist.
+
+Die Schnittstelle ist mit einem eigenen Schlüssel geschützt und lässt sich auch aus Automationen aufrufen. Fertige Konfiguration
+zum Übernehmen, geprüft mit Home Assistant 2026.12.3: [docs/HOME_ASSISTANT.md](docs/HOME_ASSISTANT.md).
 
 ## Entwicklung
 
