@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Der Server steht zu Hause und spricht dort meist einfaches HTTP. Für HTTPS mit eigener
+     Zertifizierungsstelle (Caddy) gelten auch die vom Nutzer installierten Zertifikate. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

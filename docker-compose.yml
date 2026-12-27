@@ -1,0 +1,87 @@
+# audiobank im Alltag ("Live"). Alle eigenen Angaben stehen in .env (Vorlage: .env.example).
+#   docker compose up -d --build        bzw. später: ./docker/aktualisieren.sh
+# Die Entwicklungsversion läuft getrennt davon: docker-compose.dev.yml
+name: audiobank
+
+services:
+  # Lyrion Music Server – optional (Profil "lms"), falls er nicht schon anderswo läuft.
+  # Eingeschaltet über COMPOSE_PROFILES=lms in .env.
+  # Host-Netz ist Pflicht: Squeezelite-Player finden LMS per UDP-Broadcast (3483),
+  # UPnP-Bridge (WiiM) braucht SSDP/Multicast.
+  lms:
+    image: lmscommunity/lyrionmusicserver:${LMS_IMAGE_TAG:-stable}
+    profiles: ["lms"]
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-Europe/Berlin}
+      HTTP_PORT: 9000
+    volumes:
+      - ${LMS_CONFIG_DIR:-./data/lms}:/config
+      - ${LMS_PLAYLIST_DIR:-./data/playlists}:/playlist
+      # Fehlt der Ordner (Platte nicht eingehängt), startet LMS nicht, statt eine leere Sammlung einzulesen.
+      - type: bind
+        source: ${MUSIC_DIR:-/mnt/musik/Musik}
+        target: /music
+        read_only: true
+        bind:
+          create_host_path: false
+
+  # API + PWA in einem Container (Frontend wird im Docker-Build mitgebaut).
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    user: "${PUID:-1000}:${PGID:-1000}"
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: sqlite+aiosqlite:////data/audiobank.db
+      DATA_DIR: /data
+      MUSIC_PATH: /music
+      TZ: ${TZ:-Europe/Berlin}
+    sysctls:
+      # Kleiner Empfangspuffer: sonst liegen Minuten an Ton zwischen Lyrion und dem Browser-Player (docs/NUC.md)
+      net.ipv4.tcp_rmem: 4096 16384 65536
+    volumes:
+      # muss es schon geben und PUID gehören (docker/einrichten.sh legt ihn an)
+      - type: bind
+        source: ${BACKEND_DATA_DIR:-./data/backend}
+        target: /data
+        bind:
+          create_host_path: false
+      # nur lesend, für „Dateien prüfen“ in den Einstellungen
+      - type: bind
+        source: ${MUSIC_DIR:-/mnt/musik/Musik}
+        target: /music
+        read_only: true
+        bind:
+          create_host_path: false
+    extra_hosts:
+      # erlaubt LMS_URL=http://host.docker.internal:9000, wenn LMS im Host-Netz läuft
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health/live', timeout=3).status == 200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # Optional: HTTPS für die PWA-Installation auf Android (Profil "https").
+  #   COMPOSE_PROFILES=lms,https in .env   → https://<NUC-Name oder IP>:8443
+  # Caddy erzeugt ein eigenes lokales Zertifikat; dessen Root-CA (data/caddy/caddy/pki/authorities/local/root.crt)
+  # einmal auf dem Handy installieren, dann ist die App installierbar.
+  https:
+    image: caddy:2-alpine
+    profiles: ["https"]
+    restart: unless-stopped
+    depends_on: [backend]
+    ports:
+      - "${HTTPS_PORT:-8443}:8443"
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${CADDY_DATA_DIR:-./data/caddy}:/data

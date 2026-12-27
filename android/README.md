@@ -1,0 +1,60 @@
+# audiobank für Android
+
+Eine kleine App, die die Weboberfläche des eigenen audiobank-Servers zeigt und die Lautstärketasten mit dem
+gewählten Lautsprecher verbindet. Ohne fremde Bibliotheken, ab Android 8. Der Server braucht dafür keine Änderung.
+
+## Installieren
+
+1. `audiobank-<Version>.apk` auf dem Gerät öffnen und die Installation aus dieser Quelle erlauben.
+2. Adresse zu Hause eintragen (z. B. `192.168.1.20`), wahlweise eine zweite für unterwegs (Tailscale). Port 8000 wird
+   ergänzt, wenn keiner dasteht. Die App nimmt die Adresse, die gerade antwortet.
+
+Ändern: App-Symbol lange drücken › *Serveradresse*.
+
+## Lautstärketasten
+
+| Gewählt ist | Tasten |
+|---|---|
+| ein Raum | ändern dessen Lautstärke in Zweierschritten, höchstens bis zum eingestellten Maximum |
+| eine Gruppe | alle regelbaren Räume gemeinsam; feste bleiben, wie sie sind |
+| ein Raum mit fester Lautstärke | in der App: nur ein Hinweis; außerhalb: die Lautstärke des Handys |
+| dieses Handy, auch Offline-Musik | die Lautstärke des Handys |
+| ein anderes Handy oder ein Browser | nur ein Hinweis |
+
+In der geöffneten App wirken die Tasten immer. Bei ausgeschaltetem Bildschirm oder in anderen Apps wirken sie, solange der
+gewählte Raum spielt und bis zehn Minuten danach. Dazu läuft ein Dienst mit Mediensteuerung auf dem Sperrbildschirm. Er endet,
+wenn man die App aus der Übersicht wischt. Spielt auf dem Handy selbst gerade eine andere App, regelt Android diese.
+
+## Podcasts ohne Netz
+
+Ab Version 1.1: In jeder Folge eines Abos steht „Aufs Handy laden“. Androids Download-Dienst holt die Datei über den Server, auch
+wenn die App zu ist. Ohne Verbindung öffnet die App von selbst die Seite „Auf diesem Handy“ mit den gespeicherten Folgen, Kapiteln
+und „Vom Handy entfernen“. Bei Verbindung gleicht sie mit dem Server ab, wo du aufgehört hast; das Neuere zählt. Die Dateien
+gehören zur App: Wird sie deinstalliert, sind sie weg.
+
+## Bauen
+
+Braucht JDK 17 oder neuer, Gradle 8.14 und das Android-SDK (Plattform 35); `ANDROID_HOME` zeigt darauf.
+
+```bash
+cd android
+gradle testDebugUnitTest lintDebug
+AUDIOBANK_KEYSTORE_PROPERTIES=/pfad/zu/keystore.properties gradle assembleRelease
+# → app/build/outputs/apk/release/app-release.apk
+```
+
+Vor jeder neuen Fassung `versionCode` und `versionName` in `app/build.gradle` erhöhen.
+
+**Signaturschlüssel:** `audiobank-app.jks` und `keystore.properties` (mit dem Passwort) gehören nicht ins Repository. Android nimmt
+ein Update nur an, wenn es mit demselben Schlüssel signiert ist. Geht er verloren, muss die App auf jedem Gerät neu
+installiert werden, deshalb eine Kopie außerhalb des PCs aufbewahren.
+
+## Aufbau
+
+- `MainActivity` – Fenster mit der Weboberfläche, Lautstärketasten in der App, Wahl der Adresse
+- `PlaybackService` – Sperrbildschirm, Tasten bei ausgeschaltetem Bildschirm, Musik auf dem Handy im Hintergrund
+- `Hub` – Verbindung zum Server (`/api/players/events`), sendet Lautstärke und Tastendrücke
+- `Episodes`, `Position` – Podcast-Folgen auf dem Handy: laden, abspielen, Hörstelle abgleichen; Oberfläche in `assets/offline.html`
+- `Zones`, `KeySteps` – was die Tasten regeln und wie schnell
+- `assets/page.js` – meldet der App, welcher Lautsprecher gewählt ist. Verlässt sich auf `linernotes.zone` und
+  `linernotes.phone.id` im localStorage der Seite: werden sie im Frontend umbenannt, muss diese Datei mit.

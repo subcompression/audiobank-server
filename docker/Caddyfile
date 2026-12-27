@@ -1,0 +1,15 @@
+# HTTPS im Heimnetz mit eigenem Zertifikat, für jeden Namen und jede IP, unter der der Rechner erreichbar ist.
+{
+	auto_https disable_redirects
+	skip_install_trust
+}
+
+https://:8443 {
+	tls internal {
+		on_demand
+	}
+	reverse_proxy backend:8000 {
+		# Live-Ereignisse (SSE) sofort weitergeben
+		flush_interval -1
+	}
+}

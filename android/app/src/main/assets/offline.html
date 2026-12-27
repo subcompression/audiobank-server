@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="de">
+<!-- Podcast episodes kept on this phone. Part of the app, so it opens without the server; it talks to
+     Episodes.java through AudiobankApp. Look and colours as in frontend/src/styles.css. -->
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Auf diesem Handy</title>
+<style>
+:root { color-scheme: light dark; --bg:#fff; --raised:#f8f9fa; --line:#eaecf0; --strong:#a2a9b1; --text:#202122; --text2:#54595d; --link:#36c; --ink:#fff; --bad:#a8321f; }
+@media (prefers-color-scheme: dark) { :root { --bg:#000; --raised:#141414; --line:#2a2a2a; --strong:#555; --text:#f2f2f2; --text2:#a0a0a0; --link:#8ab4f8; --ink:#000; --bad:#ff9d8a; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 ui-monospace, "Roboto Mono", "Droid Sans Mono", monospace; padding: 16px 16px 210px; -webkit-tap-highlight-color: transparent; }
+button { font: inherit; color: inherit; background: var(--raised); border: 1px solid var(--strong); border-radius: 2px; min-height: 44px; padding: 8px 12px; }
+h1 { font-size: inherit; margin: 0; }
+header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+.muted { color: var(--text2); }
+.bad { color: var(--bad); }
+ul, ol { list-style: none; margin: 0; padding: 0; }
+.ep { border-bottom: 1px solid var(--line); padding: 12px 0; }
+.head { display: flex; gap: 12px; align-items: center; width: 100%; background: none; border: 0; padding: 0; text-align: left; }
+.head img, .head .none { width: 48px; height: 48px; flex: none; background: var(--line); border-radius: 2px; object-fit: cover; }
+.head span { min-width: 0; overflow-wrap: anywhere; }
+.on .title { font-weight: 700; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.chapters { margin-top: 12px; }
+.chapters button { display: flex; gap: 12px; width: 100%; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; padding: 10px 4px; }
+.chapters .at { color: var(--link); min-width: 4.5em; flex: none; }
+.chapters .now { font-weight: 700; }
+#bar { position: fixed; left: 0; right: 0; bottom: 0; background: var(--raised); border-top: 1px solid var(--strong); padding: 12px 16px; }
+#bar .title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#bar .pos { display: flex; gap: 12px; align-items: center; }
+#bar input { flex: 1; min-width: 0; height: 32px; accent-color: var(--link); }
+#bar .row { justify-content: center; margin-top: 4px; }
+.primary { background: var(--link); border-color: var(--link); color: var(--ink); min-width: 96px; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header><h1>Auf diesem Handy</h1><button id="back"></button></header>
+<p id="problem" class="bad" role="alert" hidden></p>
+<p id="empty" class="muted" hidden>Hier ist noch nichts gespeichert. Tippe bei einer Podcast-Folge auf „Aufs Handy laden“.</p>
+<ul id="list"></ul>
+<div id="bar" hidden>
+  <div class="title" id="now"></div>
+  <div class="pos"><span id="at"></span><input id="seek" type="range" min="0" step="1" aria-label="Position"><span id="len"></span></div>
+  <div class="row"><button id="prev">Zurück</button><button id="toggle" class="primary"></button><button id="next">Weiter</button></div>
+</div>
+<script>
+"use strict";
+const app = window.AudiobankApp;
+const $ = (id) => document.getElementById(id);
+const send = (o) => { app.episode(JSON.stringify(o)); setTimeout(look, 150); };
+const clock = (s) => {
+  s = Math.max(0, Math.floor(s));
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = String(s % 60).padStart(2, "0");
+  return h ? h + ":" + String(m).padStart(2, "0") + ":" + sec : m + ":" + sec;
+};
+const size = (n) => n >= 1e9 ? (n / 1e9).toFixed(1).replace(".", ",") + " GB" : Math.max(1, Math.round(n / 1e6)) + " MB";
+const el = (tag, props, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
+let open = null, asking = null, dragging = false, drawn = "", timer = 0, followed = null;
+
+function state(e, player) {
+  if (e.state === "error") return "Laden hat nicht geklappt";
+  if (e.state !== "ready") return (e.state === "waiting" ? "Wartet auf Netz" : "Lädt") + (e.total > 0 ? " " + Math.floor(e.bytes / e.total * 100) + " %" : " …");
+  if (player && player.id === e.id) return player.playing ? "Läuft" : "Pausiert";
+  if (e.played) return "gehört";
+  if (e.position > 0) return e.duration ? "noch " + clock(e.duration - e.position) : "angefangen";
+  return e.duration ? clock(e.duration) : "";
+}
+
+function draw(data) {
+  const { items, player } = data;
+  items.sort((a, b) => String(b.published).localeCompare(String(a.published)));
+  $("list").replaceChildren(...items.map((e) => {
+    const on = player && player.id === e.id;
+    const li = el("li", { className: on ? "ep on" : "ep" });
+    const img = e.has_cover ? el("img", { src: "https://audiobank.invalid/cover/" + e.id, alt: "" }) : el("span", { className: "none" });
+    li.append(el("button", { className: "head", ariaExpanded: String(open === e.id), onclick: () => { open = open === e.id ? null : e.id; asking = null; look(true); } }, img,
+      el("span", {}, el("div", { className: "title", textContent: e.title }),
+        el("div", { className: "muted", textContent: [e.feed, state(e, player)].filter(Boolean).join(" · ") }))));
+    if (open !== e.id) return li;
+    const row = el("div", { className: "row" });
+    if (e.state === "ready" && !on) row.append(el("button", { textContent: e.position >= 30 && !e.played ? "Weiterhören" : "Abspielen", onclick: () => send({ cmd: "play", id: String(e.id) }) }));
+    row.append(el("button", {
+      textContent: asking === e.id ? "Wirklich entfernen?" : e.state === "ready" ? "Vom Handy entfernen (" + size(e.bytes) + ")" : e.state === "error" ? "Entfernen" : "Abbrechen",
+      onclick: () => { if (asking !== e.id) { asking = e.id; look(true); } else { asking = null; send({ cmd: "remove", id: String(e.id) }); } },
+    }));
+    li.append(row);
+    if (e.state === "ready" && e.chapters && e.chapters.length) {
+      const now = on ? e.chapters.reduce((f, c, i) => c.start <= player.position + 0.5 ? i : f, -1) : -1;
+      li.append(el("ol", { className: "chapters" }, ...e.chapters.map((c, i) => el("li", {},
+        el("button", { className: i === now ? "now" : "", onclick: () => send({ cmd: "play", id: String(e.id), start: c.start }) },
+          el("span", { className: "at", textContent: clock(c.start) }), el("span", { textContent: c.title }))))));
+    }
+    return li;
+  }));
+}
+
+function look(force) {
+  clearTimeout(timer);
+  const data = JSON.parse(app.episodes());
+  const p = data.player;
+  if (p && p.id !== followed) open = p.id; // what was just started is shown with its chapters
+  followed = p ? p.id : null;
+  const reachable = app.reachable();
+  $("back").textContent = reachable ? "Zu audiobank" : "Neu verbinden";
+  $("problem").hidden = !data.problem;
+  $("problem").textContent = data.problem;
+  $("empty").hidden = data.items.length > 0;
+  // the list is built anew only when something in it changed, not for every second played
+  const playing = p && data.items.find((e) => e.id === p.id);
+  const chapter = playing && playing.chapters ? playing.chapters.filter((c) => c.start <= p.position + 0.5).length : 0;
+  const key = JSON.stringify([data.items.map((e) => p && e.id === p.id ? { ...e, position: 0, heard_at: 0 } : e), p && p.id, p && p.playing, chapter, open, asking]);
+  if (force === true || key !== drawn) { drawn = key; draw(data); }
+  $("bar").hidden = !playing;
+  if (playing) {
+    $("now").textContent = playing.title;
+    $("toggle").textContent = p.playing ? "Pause" : "Abspielen";
+    $("seek").max = Math.max(1, p.duration);
+    $("len").textContent = clock(p.duration);
+    if (!dragging) { $("seek").value = p.position; $("at").textContent = clock(p.position); }
+  }
+  timer = setTimeout(look, 1000);
+}
+$("back").onclick = () => { app.connect(); setTimeout(look, 500); };
+$("toggle").onclick = () => send({ cmd: "toggle" });
+$("prev").onclick = () => send({ cmd: "previous" });
+$("next").onclick = () => send({ cmd: "next" });
+$("seek").oninput = (e) => { dragging = true; $("at").textContent = clock(e.target.value); };
+$("seek").onchange = (e) => { dragging = false; send({ cmd: "seek", seconds: Number(e.target.value) }); };
+const dark = matchMedia("(prefers-color-scheme: dark)");
+const colour = () => app.post(JSON.stringify({ colour: dark.matches ? "#000000" : "#ffffff" }));
+dark.addEventListener("change", colour);
+colour();
+look();
+</script>
+</body>
+</html>

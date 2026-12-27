@@ -1,0 +1,70 @@
+# Entwicklungsversion: eigenes Lyrion, eigene Datenbank, eigene Ports. Läuft neben Live, ohne es zu berühren.
+#   docker compose -f docker-compose.dev.yml --env-file .env.dev up -d --build
+#   Oberfläche: http://<Rechner>:8001    Lyrion: http://<Rechner>:9001
+#
+# Bewusst so:
+# - Port 3483 (Player) ist nicht freigegeben und Lyrion hängt nicht im Host-Netz: Echte Player können
+#   sich hier nicht anmelden. Zum Anhören dient der Browser als Player.
+# - Der Docker-Socket wird nicht eingebunden.
+name: audiobank-dev
+
+services:
+  lms:
+    image: lmscommunity/lyrionmusicserver:${LMS_IMAGE_TAG:-stable}
+    restart: "no"
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-Europe/Berlin}
+      # LMS nennt anderen seinen eigenen Port, deshalb innen und außen derselbe
+      HTTP_PORT: ${DEV_LMS_PORT:-9001}
+    ports:
+      - "${DEV_LMS_PORT:-9001}:${DEV_LMS_PORT:-9001}"
+    sysctls:
+      # Kleiner Sendepuffer, sonst hört man den Browser-Player erst nach langer Stille (siehe docs/NUC.md)
+      net.ipv4.tcp_wmem: 4096 16384 65536
+    volumes:
+      - ./data/dev/lms:/config
+      - ./data/dev/playlists:/playlist
+      - type: bind
+        source: ${MUSIC_DIR:-/mnt/musik/Musik}
+        target: /music
+        read_only: true
+        bind:
+          create_host_path: false
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    user: "${PUID:-1000}:${PGID:-1000}"
+    restart: "no"
+    env_file: .env.dev
+    environment:
+      LMS_URL: http://lms:${DEV_LMS_PORT:-9001}
+      LMS_CLI_PORT: 9090
+      DATABASE_URL: sqlite+aiosqlite:////data/audiobank.db
+      DATA_DIR: /data
+      MUSIC_PATH: /music
+      TZ: ${TZ:-Europe/Berlin}
+    sysctls:
+      # Kleiner Empfangspuffer: sonst liegen Minuten an Ton zwischen Lyrion und dem Browser-Player (docs/NUC.md)
+      net.ipv4.tcp_rmem: 4096 16384 65536
+    volumes:
+      - type: bind
+        source: ./data/dev/backend
+        target: /data
+        bind:
+          create_host_path: false
+      # nur lesend, für „Dateien prüfen“ in den Einstellungen
+      - type: bind
+        source: ${MUSIC_DIR:-/mnt/musik/Musik}
+        target: /music
+        read_only: true
+        bind:
+          create_host_path: false
+      # Python-Änderungen wirken sofort (--reload); für die Oberfläche neu bauen
+      - ./backend/app:/app/app:ro
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--reload-dir", "/app/app"]
+    ports:
+      - "${DEV_PORT:-8001}:8000"

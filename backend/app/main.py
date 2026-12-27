@@ -1,0 +1,194 @@
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+from contextlib import asynccontextmanager
+
+import httpx
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from app.api import (
+    autoplay,
+    concert_settings,
+    covers,
+    editorial,
+    genres,
+    health,
+    home,
+    labels,
+    later,
+    library,
+    library_cleanup,
+    lms,
+    me,
+    mixes,
+    offline,
+    phone,
+    players,
+    playlists,
+    podcasts,
+    radio,
+    saved_concerts,
+    search,
+    server_settings,
+    suggest,
+    voice,
+)
+from app.config import APP_NAME, APP_VERSION, Settings, get_settings
+from app.db.migrate import upgrade
+from app.db.session import create_engine, create_sessionmaker
+from app.lms.apps import AppSources
+from app.lms.client import LMSClient, LMSError, LMSUnavailable
+from app.lms.events import LMSCliListener
+from app.lms.tidal import TidalClient
+from app.providers import build_providers
+from app.providers.http import ProviderHttp
+from app.services.access_key import load_or_create
+from app.services.artist_groups import ArtistGroups
+from app.services.concerts import ConcertService
+from app.services.enrichment import EnrichmentService
+from app.services.events import EventBus
+from app.services.label_catalog import LabelCatalog
+from app.services.library_sync import LibrarySync
+from app.services.phone_player import PhoneClock, Relays
+from app.services.podcasts import PodcastService
+from app.services.releases import NewReleaseService
+from app.services.tidal_photos import TidalPhotos
+from app.services.user_stats import UserStatsService
+from app.services.zones import ZoneSettingsService
+from app.static import mount_frontend
+
+log = logging.getLogger(__name__)
+
+
+async def _dispatch_events(
+    bus: EventBus, zones: ZoneSettingsService, enrichment: EnrichmentService, podcasts: PodcastService
+) -> None:
+    """Route LMS events to services that react to them (fixed volume, now-playing enrichment)."""
+    queue = bus.subscribe(maxsize=1000)
+    while True:
+        event = await queue.get()
+        for handler in (zones.handle_event, enrichment.handle_event, podcasts.handle_event):
+            enrichment.spawn(handler(event))
+
+
+def create_app(
+    settings: Settings | None = None,
+    *,
+    lms_transport: httpx.AsyncBaseTransport | None = None,
+    provider_transport: httpx.AsyncBaseTransport | None = None,
+) -> FastAPI:
+    settings = settings or get_settings()
+    logging.basicConfig(level=settings.log_level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        engine = create_engine(settings.database_url)
+        await upgrade(engine)
+        sessionmaker = create_sessionmaker(engine)
+        lms_client = LMSClient(
+            settings.lms_url,
+            username=settings.lms_username,
+            password=settings.lms_password.get_secret_value() if settings.lms_password else None,
+            timeout=settings.lms_timeout_s,
+            transport=lms_transport,
+        )
+        http = ProviderHttp(settings.user_agent, transport=provider_transport)
+        providers = build_providers(settings, http)
+        bus = EventBus()
+        zones = ZoneSettingsService(sessionmaker, lms_client)
+        await zones.load()
+        phone_clock = PhoneClock(lms_client)
+        lms_client.adjust_status = phone_clock.adjust
+        enrichment = EnrichmentService(sessionmaker, providers, lms_client, settings)
+        library_sync = LibrarySync(sessionmaker, lms_client, enrichment, settings)
+        enrichment.library_sync = library_sync
+        releases = NewReleaseService(sessionmaker, providers)
+
+        app.state.settings = settings
+        app.state.voice_key = load_or_create(settings.data_dir)
+        app.state.db_engine = engine
+        app.state.db_sessionmaker = sessionmaker
+        app.state.lms = lms_client
+        app.state.http = http
+        app.state.providers = providers
+        app.state.bus = bus
+        app.state.zones = zones
+        app.state.phone_relays = Relays()
+        app.state.phone_clock = phone_clock
+        app.state.enrichment = enrichment
+        app.state.library_sync = library_sync
+        app.state.releases = releases
+        app.state.user_stats = UserStatsService(http, settings.listenbrainz_user)
+        app.state.concerts = ConcertService(sessionmaker, http, settings, app.state.user_stats)
+        app.state.app_sources = AppSources(lms_client)
+        app.state.label_catalog = LabelCatalog(http, settings.data_dir)
+        app.state.tidal = TidalClient(lms_client, default_player=settings.tidal_player_id)
+        app.state.artist_groups = ArtistGroups(sessionmaker, lms_client)
+        podcast_service = PodcastService(sessionmaker, lms_client, settings.data_dir, transport=provider_transport)
+        app.state.podcasts = podcast_service
+
+        tasks: list[asyncio.Task] = []
+        if settings.lms_events_enabled:
+            listener = LMSCliListener(
+                settings.lms_host, settings.lms_cli_port, bus,
+                username=settings.lms_username,
+                password=settings.lms_password.get_secret_value() if settings.lms_password else None,
+            )
+            tasks.append(asyncio.create_task(listener.run(), name="lms-cli"))
+            tasks.append(asyncio.create_task(_dispatch_events(bus, zones, enrichment, podcast_service), name="events"))
+            tasks.append(asyncio.create_task(podcast_service.track_loop(), name="podcast-positions"))
+            tasks.append(asyncio.create_task(phone_clock.run(bus), name="phone-clock"))
+        if settings.background_enabled:
+            tasks.append(asyncio.create_task(enrichment.run_worker(), name="enrichment"))
+            tasks.append(asyncio.create_task(enrichment.backfill_artist_photos(), name="artist-photos"))
+            tasks.append(asyncio.create_task(library_sync.run_loop(), name="library-sync"))
+            if settings.tidal_enabled:
+                photos = TidalPhotos(sessionmaker, app.state.tidal, app.state.artist_groups, library_sync)
+                tasks.append(asyncio.create_task(photos.run_loop(), name="tidal-photos"))
+            tasks.append(asyncio.create_task(releases.run_loop(), name="new-releases"))
+            tasks.append(asyncio.create_task(app.state.concerts.run_loop(), name="concerts"))
+            tasks.append(asyncio.create_task(app.state.concerts.venues.run_loop(), name="venues"))
+            tasks.append(asyncio.create_task(podcast_service.run_loop(), name="podcasts"))
+        try:
+            yield
+        finally:
+            for task in tasks:
+                task.cancel()
+            for task in tasks:
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await task
+            await lms_client.aclose()
+            await http.aclose()
+            await podcast_service.aclose()
+            await engine.dispose()
+
+    app = FastAPI(title=APP_NAME, version=APP_VERSION, lifespan=lifespan)
+
+    if settings.cors_origin_list:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=settings.cors_origin_list,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
+
+    @app.exception_handler(LMSUnavailable)
+    async def _lms_unavailable(_: Request, exc: LMSUnavailable):
+        return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+    @app.exception_handler(LMSError)
+    async def _lms_error(_: Request, exc: LMSError):
+        return JSONResponse(status_code=502, content={"detail": str(exc)})
+
+    for module in (health, players, autoplay, lms, library, labels, later, search, suggest, genres, editorial, home, covers, me, mixes, phone, offline, radio, podcasts, saved_concerts, concert_settings, server_settings, library_cleanup, playlists, voice):
+        app.include_router(module.router)
+
+    mount_frontend(app, settings.frontend_dir)
+    return app
+
+
+app = create_app()

@@ -1,0 +1,20 @@
+[
+ {"name": "Zeche Carl", "city": "Essen", "lat": 51.4886, "lon": 7.0060, "site": "https://www.zechecarl.de/"},
+ {"name": "Weststadthalle", "city": "Essen", "lat": 51.4589, "lon": 6.9958, "site": "https://www.weststadthalle.de/"},
+ {"name": "Grugahalle", "city": "Essen", "lat": 51.4300, "lon": 6.9990, "site": "https://www.grugahalle.de/"},
+ {"name": "Gebäude 9", "city": "Köln", "lat": 50.9410, "lon": 6.9900, "site": "https://www.gebaeude9.de/"},
+ {"name": "Club Bahnhof Ehrenfeld", "city": "Köln", "lat": 50.9510, "lon": 6.9180, "site": "https://www.clubbahnhofehrenfeld.de/"},
+ {"name": "Blue Shell", "city": "Köln", "lat": 50.9250, "lon": 6.9400, "site": "https://www.blue-shell.de/"},
+ {"name": "Helios37", "city": "Köln", "lat": 50.9500, "lon": 6.9130, "site": "https://www.helios37.de/"},
+ {"name": "Zeche", "city": "Bochum", "lat": 51.4590, "lon": 7.2110, "site": "https://zeche.net/"},
+ {"name": "Christuskirche", "city": "Bochum", "lat": 51.4830, "lon": 7.2110, "site": "https://christuskirche-bochum.de/"},
+ {"name": "domicil", "city": "Dortmund", "lat": 51.5140, "lon": 7.4560, "site": "https://www.domicil-dortmund.de/"},
+ {"name": "Musiktheater Piano", "city": "Dortmund", "lat": 51.5070, "lon": 7.3700, "site": "https://www.musiktheater-piano.de/"},
+ {"name": "Westfalenhalle", "city": "Dortmund", "lat": 51.4960, "lon": 7.4560, "site": "https://www.westfalenhalle.de/"},
+ {"name": "Gleis 22", "city": "Münster", "lat": 51.9530, "lon": 7.6330, "site": "https://www.gleis22.de/"},
+ {"name": "Hot Jazz Club", "city": "Münster", "lat": 51.9490, "lon": 7.6390, "site": "https://www.hotjazzclub.de/"},
+ {"name": "Druckluft", "city": "Oberhausen", "lat": 51.4760, "lon": 6.8570, "site": "https://drucklufthaus.de/"},
+ {"name": "Harmonie", "city": "Bonn", "lat": 50.7270, "lon": 7.1230, "site": "https://www.harmonie-bonn.de/"},
+ {"name": "Historische Stadthalle", "city": "Wuppertal", "lat": 51.2510, "lon": 7.1420, "site": "https://www.stadthalle.de/"},
+ {"name": "Bollwerk 107", "city": "Moers", "lat": 51.4510, "lon": 6.6410, "site": "https://bollwerk107.de/"}
+]

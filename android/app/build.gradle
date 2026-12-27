@@ -1,0 +1,48 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Signaturschlüssel: liegt außerhalb des Repositorys, siehe README.md
+def keys = new Properties()
+def keyFile = file(System.getenv('AUDIOBANK_KEYSTORE_PROPERTIES') ?: rootProject.file('keystore.properties'))
+if (keyFile.exists()) keyFile.withInputStream { keys.load(it) }
+
+android {
+    namespace 'de.audiobank.app'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'de.audiobank.app'
+        minSdk 26
+        targetSdk 35
+        versionCode 2
+        versionName '1.1'
+    }
+    signingConfigs {
+        if (keyFile.exists()) {
+            release {
+                storeFile new File(keyFile.parentFile, keys['storeFile'])
+                storePassword keys['storePassword']
+                keyAlias keys['keyAlias']
+                keyPassword keys['keyPassword']
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.findByName('release')
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    // nur für Google Play gedacht
+    dependenciesInfo { includeInApk false; includeInBundle false }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20250517'
+}

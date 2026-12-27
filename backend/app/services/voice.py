@@ -1,0 +1,139 @@
+"""Understanding a spoken wish: which artist and which room are meant.
+
+The text comes from a speech recognition, which writes English names the way they sound in German.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+
+from app.lms.models import Player
+from app.providers.matching import normalize, spoken_similarity
+from app.services.artist_groups import artist_key, credit_parts
+
+SURE = 0.85  # play it
+ALONE = 0.8  # also enough when no other name comes near ("Nik Dreik")
+ALONE_LEAD = 0.15
+SURE_FOREIGN = 0.9  # an artist you don't own, known only as similar to others
+MAYBE = 0.7  # ask "Meintest du …?"
+CLOSE = 0.03  # two names this close together: ask instead of guessing
+ROOM_SURE = 0.8
+
+_LEAD_IN = re.compile(
+    r"^(?:spiele?\s+)?(?:(?:mir\s+)?(?:bitte\s+)?)"
+    r"(?:(?:so\s*|irgend)?(?:et)?was|musik|songs?|lieder|titel)?\s*(?:ähnlich(?:es|e)?\s*)?(?:so\s+)?wie\s+",
+    re.IGNORECASE,
+)
+_ROOM_AT_END = re.compile(r"^(.+)\s+(?:im|in|auf|am)\s+((?:der|dem|den|die|das)\s+)?(.+)$", re.IGNORECASE)
+_ROOM_ARTICLES = re.compile(r"^(?:(?:im|in|auf|am)\s+)?(?:(?:der|dem|den|die|das)\s+)?", re.IGNORECASE)
+_ARTICLE_LAST = re.compile(r"^(.*), (the|die|der|das|les|la|le)$", re.IGNORECASE)
+_IN_THE = re.compile(r"(zimmer|büro|flur|bad|keller|garten|studio|wintergarten|schuppen)$", re.IGNORECASE)
+_IN_DER = re.compile(r"(küche|diele|werkstatt|garage|stube|bibliothek)$", re.IGNORECASE)
+
+
+@dataclass(slots=True)
+class Known:
+    """An artist the app knows, one per name."""
+
+    id: int
+    name: str
+    in_library: bool
+    links: int = 0  # similar artists stored for it
+    spellings: list[int] = field(default_factory=list)  # ids of all entries with this name
+
+    @property
+    def spoken(self) -> str:
+        """'Clash, The' -> 'The Clash'"""
+        return _ARTICLE_LAST.sub(r"\2 \1", self.name)
+
+
+@dataclass(slots=True)
+class Match:
+    sure: Known | None = None
+    maybe: list[Known] = field(default_factory=list)
+
+
+def clean_wish(text: str) -> str:
+    """'was wie Nick Drake' -> 'Nick Drake'"""
+    text = text.strip().strip(".!?„“\"").strip()
+    return _LEAD_IN.sub("", text).strip() or text
+
+
+def split_room(text: str) -> tuple[str, str] | None:
+    """'Nick Drake in der Küche' -> ('Nick Drake', 'Küche'): the end of a wish sent as one piece."""
+    m = _ROOM_AT_END.match(text)
+    return (m.group(1), m.group(3)) if m else None
+
+
+def match_artist(heard: str, known: Iterable[Known]) -> Match:
+    best: dict[str, tuple[float, Known]] = {}
+    spellings: dict[str, list[int]] = {}
+    for a in known:
+        if credit_parts(a.name):
+            continue  # "A, B": a joint credit, not an artist
+        score = spoken_similarity(heard, a.spoken)
+        if score < MAYBE:
+            continue
+        key = artist_key(a.name)
+        spellings.setdefault(key, []).append(a.id)
+        # several spellings of a name: the one that leads to the most music
+        if key not in best or (a.in_library, a.links, score) > (best[key][1].in_library, best[key][1].links, best[key][0]):
+            best[key] = (max(score, best[key][0]) if key in best else score, a)
+    for key, (_, a) in best.items():
+        a.spellings = spellings[key]
+    ranked = sorted(best.values(), key=lambda x: (x[0], x[1].in_library, x[1].links), reverse=True)
+    own = [r for r in ranked if r[1].in_library]
+    for pool, limit in ((own, SURE), (ranked, SURE_FOREIGN)):
+        if not pool or pool[0][0] < limit:
+            continue
+        exact_elsewhere = pool is own and pool[0][0] < 1.0 and ranked[0][0] == 1.0
+        if exact_elsewhere:
+            continue  # said exactly like an artist you don't own
+        top = pool[0][0]
+        rivals = [a for s, a in pool if top - s < CLOSE] if top < 1.0 else pool[0][1:]
+        return Match(sure=pool[0][1]) if len(rivals) == 1 else Match(maybe=list(rivals[:2]))
+    if own and own[0][0] >= ALONE and all(own[0][0] - s >= ALONE_LEAD for s, a in ranked if a is not own[0][1]):
+        return Match(sure=own[0][1])
+    return Match(maybe=[a for _, a in (own or ranked)[:2]])
+
+
+def room_name(name: str) -> str:
+    """'Wohnzimmer (Streamer)' -> 'Wohnzimmer'"""
+    return re.sub(r"\s*\([^)]*\)", "", name).strip() or name
+
+
+def _room_score(want: str, name: str) -> float:
+    w, n = normalize(want), normalize(room_name(name))
+    if not w or not n:
+        return 0.0
+    if w == n:
+        return 1.0
+    if f" {w} " in f" {n} ":
+        return 0.95
+    if len(w) >= 3 and n.startswith(w):  # "Bad" = "Badezimmer"
+        return 0.9
+    return spoken_similarity(want, room_name(name))
+
+
+def match_rooms(want: str, players: list[Player]) -> list[Player]:
+    """The players meant: one, several that fit equally well, or none."""
+    want = _ROOM_ARTICLES.sub("", want.strip()).strip() or want
+    scored = [(s, p) for p in players if (s := _room_score(want, p.name)) >= ROOM_SURE]
+    if not scored:
+        return []
+    top = max(s for s, _ in scored)
+    best = [p for s, p in scored if s == top]
+    return [p for p in best if p.connected] or best[:1]
+
+
+def in_room(name: str) -> str:
+    """'im Wohnzimmer', 'in der Küche', 'auf Handy'"""
+    name = room_name(name)
+    first = name.split()[0]
+    if _IN_THE.search(first):
+        return f"im {name}"
+    if _IN_DER.search(first):
+        return f"in der {name}"
+    return f"auf {name}"
