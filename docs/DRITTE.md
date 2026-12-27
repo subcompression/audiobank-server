@@ -15,7 +15,7 @@ zusätzlich ffmpeg aus Debian (LGPL/GPL). Lyrion Music Server (GPL-2.0) läuft a
 
 ## Daten, die audiobank beim Betrieb abruft
 
-Sie liegen nicht im Repository. Es gelten die Bedingungen der Anbieter.
+Sie liegen nicht im Repository, ausgenommen die Screenshots ([Nachweise](bilder/README.md)). Es gelten die Bedingungen der Anbieter.
 
 | Quelle | Hinweis |
 |---|---|

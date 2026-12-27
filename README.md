@@ -9,6 +9,23 @@ Architektur: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · Cache-Schema: [docs
 audiobank ist ein privates Projekt ohne Verbindung zu Lyrion, TIDAL, Songkick, Pitchfork, Uncut oder anderen genannten Diensten.
 Konten und Zugänge bringt jeder selbst mit; es gelten die Bedingungen des jeweiligen Dienstes.
 
+## So sieht es aus
+
+<img src="docs/bilder/tablet-start.jpg" alt="Startseite auf dem Tablet" width="49%">
+<img src="docs/bilder/tablet-hoert.jpg" alt="Läuft gerade auf dem Tablet" width="49%">
+<img src="docs/bilder/tablet-bibliothek.jpg" alt="Albumraster der Bibliothek" width="49%">
+<img src="docs/bilder/tablet-album.jpg" alt="Albumseite mit Kritiken" width="49%">
+
+<img src="docs/bilder/handy-start.jpg" alt="Startseite auf dem Handy" width="19%">
+<img src="docs/bilder/handy-hoert.jpg" alt="Läuft gerade auf dem Handy" width="19%">
+<img src="docs/bilder/handy-hoert-dunkel.jpg" alt="Läuft gerade, dunkle Ansicht" width="19%">
+<img src="docs/bilder/handy-album.jpg" alt="Albumseite auf dem Handy" width="19%">
+<img src="docs/bilder/handy-kuenstler.jpg" alt="Künstlerseite auf dem Handy" width="19%">
+
+<sub>Foto auf der Künstlerseite: [„Slowdive Primavera“](https://commons.wikimedia.org/wiki/File:Slowdive_Primavera.jpg) von
+[Bene Riobó](https://commons.wikimedia.org/wiki/User:Beninho), [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0),
+zugeschnitten. Alle Nachweise: [docs/bilder](docs/bilder/README.md).</sub>
+
 ## Schnellstart (NUC / Linux)
 
 Ausführlich, mit Musikplatte, Umzug und Entwicklungsversion: [docs/NUC.md](docs/NUC.md)
