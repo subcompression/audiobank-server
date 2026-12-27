@@ -37,6 +37,7 @@ log = logging.getLogger(__name__)
 GENRE = re.compile(r"\b(h(ö|oe)rb(u|ü|ue)ch|h(ö|oe)rspiel|audio[ -]?book|audio[ -]?drama|lesung)", re.IGNORECASE)
 # "Mr. Nice, Disc 1", "Der Prozess (CD 2/5)" – not "Teil 2" or "Folge 7", which are books of their own
 DISC = re.compile(r"[\s,;:\-–(\[]*\b(?:cd|disc|disk)\s*(\d{1,3})(?:\s*(?:/|of|von)\s*\d{1,3})?\s*[)\]]?\s*$", re.IGNORECASE)
+BRACKETS = re.compile(r"\([^)]*\)|\[[^\]]*\]")
 CHECK_SCAN_S = 60  # how often Lyrion is asked whether its library changed
 TRACK_INTERVAL_S = 15
 RESUME_MIN_S = 10  # places below this start from the beginning
@@ -55,6 +56,21 @@ def split_disc(title: str) -> tuple[str, int | None]:
     if m is None or not title[: m.start()].strip():
         return title.strip(), None
     return title[: m.start()].strip(), int(m.group(1))
+
+
+def bare_title(title: str) -> str:
+    """"(Rs)Mr. Nice, Disc 2" -> "mr nice": what stands in brackets is spelled differently everywhere."""
+    title = split_disc(title)[0]
+    return artist_key(BRACKETS.sub(" ", title).strip() or title)
+
+
+def is_named(names: Iterable[tuple[str, str]], artist: str | None, album: str | None) -> bool:
+    """Is this one of the books? ListenBrainz credits "Howard Marks gelesen von Alan Bangs" where the
+    files say "Alan Bangs": one name has to be in the other."""
+    if not artist or not album:
+        return False
+    who, title = f" {artist_key(artist)} ", bare_title(album)
+    return any(title == t and a and (f" {a} " in who or who in f" {a} ") for a, t in names)
 
 
 def album_key(album: Album) -> str:
@@ -159,13 +175,13 @@ class AudiobookService:
         except LMSError:
             return set()
 
-    async def names(self) -> set[tuple[str, str]]:
-        """(author, title) of the audiobooks' albums, for lists that know no Lyrion ids."""
+    async def names(self) -> list[tuple[str, str]]:
+        """(author, title) of the audiobooks, for lists that know no Lyrion ids (see `is_named`)."""
         try:
             books = (await self.index()).books.values()
         except LMSError:
-            return set()
-        return {(artist_key(a.artist or ""), artist_key(a.album)) for b in books for a in b.albums}
+            return []
+        return [(artist_key(b.author or ""), bare_title(b.title)) for b in books]
 
     async def _genre_tracks(self) -> Counter[int]:
         """Tracks with an audiobook genre, per album."""

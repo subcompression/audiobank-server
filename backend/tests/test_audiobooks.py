@@ -14,7 +14,7 @@ from app.config import Settings
 from app.db.models import PlayHistory
 from app.main import create_app
 from app.services import audiobooks
-from app.services.audiobooks import GENRE, split_disc
+from app.services.audiobooks import GENRE, bare_title, is_named, split_disc
 from tests.conftest import PLAYER, FakeLMS
 
 KITCHEN = "aa:bb:cc:dd:ee:02"
@@ -274,3 +274,27 @@ def test_events_at_the_same_moment_note_the_first_place_once(app_client, lyrion,
         await asyncio.gather(*(service.check(PLAYER) for _ in range(8)))
     app_client.portal.call(burst)
     assert (_nice(app_client)["track_index"], _nice(app_client)["position_s"]) == (1, 30)
+
+
+def test_books_are_recognised_in_listenbrainz_lists():
+    names = [("alan bangs", bare_title("(Rs)Mr. Nice"))]
+    assert is_named(names, "Howard Marks gelesen von Alan Bangs", "Mr. Nice")
+    assert is_named(names, "Alan Bangs", "(Rs)Mr. Nice, Disc 2")
+    assert not is_named(names, "Alan Bangs", "Nightflight")
+    assert not is_named(names, "Mr. Nice Guys", "Mr. Nice")
+    assert not is_named(names, None, "Mr. Nice")
+
+
+def test_listenbrainz_statistics_leave_books_out(app_client, monkeypatch):
+    async def overview(range_):
+        return {"activity": [], "listen_count": 3, "last_updated": None, "total_artists": 1, "artists": [],
+                "albums": [{"title": t, "artist_credit": a, "release_group_mbid": None, "listen_count": 1}
+                           for t, a in (("Mr. Nice", "Howard Marks gelesen von Alan Bangs"), ("Hey What", "Low"))],
+                "tracks": [{"title": "x", "artist": a, "album": t, "artist_mbids": [], "release_mbid": None, "listen_count": 1}
+                           for t, a in (("Mr. Nice", "Howard Marks gelesen von Alan Bangs"), ("Hey What", "Low"))]}
+    stats = app_client.app.state.user_stats
+    monkeypatch.setattr(stats, "user", "someone")
+    monkeypatch.setattr(stats, "overview", overview)
+    data = app_client.get("/api/me/stats?range=this_month").json()
+    assert data["source"] == "listenbrainz"
+    assert [a["title"] for a in data["albums"]] == ["Hey What"] and [t["album"] for t in data["tracks"]] == ["Hey What"]
