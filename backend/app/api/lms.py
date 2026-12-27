@@ -6,6 +6,7 @@ import asyncio
 import logging
 import re
 from typing import Annotated, Any, Literal
+from urllib.parse import unquote
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel, Field
@@ -244,7 +245,7 @@ async def image(
     An unsized `/imageproxy/<url>/image.jpg` only 301-redirects to the original (1280 px at
     TIDAL); the sized variant `image_<w>x<h>_o.jpg` is scaled and served by LMS itself
     (verified live: 80 KB instead of 285 KB, no redirect)."""
-    if ".." in path:
+    if ".." in unquote(unquote(path)):
         raise HTTPException(400, "invalid path")
     if path.startswith("/imageproxy/"):
         path = re.sub(r"/image(_\d+x\d+_\w)?(\.\w+)?$", f"/image_{size}x{size}_o.jpg", path)

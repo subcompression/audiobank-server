@@ -11,7 +11,7 @@ export default defineConfig({
     host: true,
     port: 5173,
     proxy: {
-      "/api": { target: process.env.BACKEND_URL ?? "http://127.0.0.1:8000", changeOrigin: true },
+      "/api": { target: process.env.BACKEND_URL ?? "http://127.0.0.1:8000", changeOrigin: false },
     },
   },
   build: { outDir: "dist", sourcemap: false, chunkSizeWarningLimit: 600 },

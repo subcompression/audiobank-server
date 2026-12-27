@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import logging
 from contextlib import asynccontextmanager
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import FastAPI, Request
@@ -40,12 +41,14 @@ from app.api import (
 from app.config import APP_NAME, APP_VERSION, Settings, get_settings
 from app.db.migrate import upgrade
 from app.db.session import create_engine, create_sessionmaker
+from app.guard import Guard
 from app.lms.apps import AppSources
 from app.lms.client import LMSClient, LMSError, LMSUnavailable
 from app.lms.events import LMSCliListener
 from app.lms.tidal import TidalClient
 from app.providers import build_providers
 from app.providers.http import ProviderHttp
+from app.providers.public_only import PublicOnly
 from app.services.access_key import load_or_create
 from app.services.artist_groups import ArtistGroups
 from app.services.concerts import ConcertService
@@ -83,6 +86,7 @@ def create_app(
 ) -> FastAPI:
     settings = settings or get_settings()
     logging.basicConfig(level=settings.log_level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # logs whole addresses, with the keys some of them carry
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -96,7 +100,8 @@ def create_app(
             timeout=settings.lms_timeout_s,
             transport=lms_transport,
         )
-        http = ProviderHttp(settings.user_agent, transport=provider_transport)
+        own = {urlsplit(u).hostname or "" for u in (settings.nominatim_url, settings.overpass_url)}
+        http = ProviderHttp(settings.user_agent, transport=provider_transport or PublicOnly(allowed=own))
         providers = build_providers(settings, http)
         bus = EventBus()
         zones = ZoneSettingsService(sessionmaker, lms_client)
@@ -128,7 +133,8 @@ def create_app(
         app.state.label_catalog = LabelCatalog(http, settings.data_dir)
         app.state.tidal = TidalClient(lms_client, default_player=settings.tidal_player_id)
         app.state.artist_groups = ArtistGroups(sessionmaker, lms_client)
-        podcast_service = PodcastService(sessionmaker, lms_client, settings.data_dir, transport=provider_transport)
+        podcast_service = PodcastService(sessionmaker, lms_client, settings.data_dir,
+                                         transport=provider_transport or PublicOnly())
         app.state.podcasts = podcast_service
 
         tasks: list[asyncio.Task] = []
@@ -175,6 +181,8 @@ def create_app(
             allow_methods=["*"],
             allow_headers=["*"],
         )
+
+    app.add_middleware(Guard, hosts=settings.allowed_host_list, origins=settings.cors_origin_list)
 
     @app.exception_handler(LMSUnavailable)
     async def _lms_unavailable(_: Request, exc: LMSUnavailable):

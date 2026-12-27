@@ -75,7 +75,7 @@ class MoveBody(BaseModel):
 
 
 class PlayBody(BaseModel):
-    player_id: str = Field(max_length=64)
+    player_id: str = Field(pattern=r"^[0-9A-Za-z:._\-]{1,64}$")
     cmd: str = Field("load", pattern="^(load|insert|add)$")
     start: int = Field(0, ge=0)
 

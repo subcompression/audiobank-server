@@ -7,7 +7,7 @@ import asyncio
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from app.db.models import Album, AlbumArtist, Artist
@@ -22,7 +22,7 @@ SUSPICIOUS_MIN = 20
 
 
 class CleanupBody(BaseModel):
-    artist_ids: list[int]
+    artist_ids: list[int] = Field(max_length=5000)
 
 
 @router.post("/cleanup/check")

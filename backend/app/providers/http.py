@@ -113,7 +113,7 @@ class ProviderHttp:
                     method, url, params=params, headers=headers, json=json,
                     timeout=timeout_s or httpx.USE_CLIENT_DEFAULT)
             except httpx.HTTPError as exc:
-                raise ProviderError(provider, f"{type(exc).__name__} for {url}") from exc
+                raise ProviderError(provider, f"{type(exc).__name__} for {host}") from exc  # not the path: it can be secret
             if resp.status_code not in (429, 503):
                 return resp
             retry = resp.headers.get("Retry-After")

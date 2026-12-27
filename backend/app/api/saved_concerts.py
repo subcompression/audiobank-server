@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import UTC, date, datetime, timedelta
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.db.models import AppState
 from app.providers.matching import normalize
@@ -22,12 +23,18 @@ router = APIRouter(prefix="/api/concerts/saved", tags=["concerts"])
 
 KEY = "saved_concerts"
 MAX_ITEMS = 300
+WEB = re.compile(r"^https?://[^\s\x00-\x1f\x7f]+$")
 SHOW_HOURS = 3  # assumed length of a show with a start time
 
 
 class Source(BaseModel):
     source: str = Field(max_length=40)
     url: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("url")
+    @classmethod
+    def _web_only(cls, v: str | None) -> str | None:
+        return v if v and WEB.match(v) else None
 
 
 class SavedConcert(BaseModel):
@@ -100,7 +107,8 @@ async def unsave(request: Request, cid: str) -> dict:
 
 
 def _esc(text: str) -> str:
-    return text.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+    text = " ".join(text.splitlines())
+    return text.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,")
 
 
 def _fold(line: str) -> str:
@@ -153,7 +161,7 @@ async def ics(request: Request, cid: str) -> Response:
         item = next((i for i in await _load(session) if i["id"] == cid), None)
     if item is None:
         raise HTTPException(404, "Konzert nicht gemerkt")
-    name = "".join(c if c.isalnum() else "-" for c in f"{item['artist']}-{item['date']}")[:60]
+    name = "".join(c if c.isascii() and c.isalnum() else "-" for c in f"{item['artist']}-{item['date']}")[:60]
     return Response(
         to_ics(item), media_type="text/calendar; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{name}.ics"'},

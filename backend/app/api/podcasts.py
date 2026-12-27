@@ -21,6 +21,7 @@ router = APIRouter(tags=["podcasts"])
 URL_MAX = 2048
 OPML_MAX = 3 * 1024 * 1024
 PAGE = 50
+AUDIO_TYPES = ("audio/", "video/")
 IMAGE_HEADERS = {"Cache-Control": "public, max-age=604800"}
 
 
@@ -339,10 +340,13 @@ async def episode_audio(request: Request, episode_id: int, suffix: str, pods: Po
         finally:
             await upstream.aclose()
 
+    # what the feed calls an episode can be anything; it must never open as a page
+    kind = upstream.headers.get("content-type", "").lower()
+    kind = kind if kind.startswith(AUDIO_TYPES) else "application/octet-stream"
     if "content-encoding" in upstream.headers:  # unpacked here, so the length is another
-        return StreamingResponse(body(), media_type=upstream.headers.get("content-type"))
-    passed = ("content-type", "content-length", "content-range", "accept-ranges", "etag", "last-modified")
-    return StreamingResponse(body(), upstream.status_code,
+        return StreamingResponse(body(), media_type=kind)
+    passed = ("content-length", "content-range", "accept-ranges", "etag", "last-modified")
+    return StreamingResponse(body(), upstream.status_code, media_type=kind,
                              headers={k: v for k in passed if (v := upstream.headers.get(k))})
 
 

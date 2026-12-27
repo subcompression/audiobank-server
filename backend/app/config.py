@@ -45,6 +45,8 @@ class Settings(BaseSettings):
     ffmpeg_path: str | None = None
     log_level: str = "INFO"
     cors_origins: str = ""
+    # public names this server is reached by (comma-separated); addresses and names of the home network always work
+    allowed_hosts: str = ""
     # Built PWA (frontend/dist). Empty = auto-detect (../frontend/dist or ./static); "off" = API only.
     frontend_dir: str = ""
 
@@ -96,6 +98,10 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def allowed_host_list(self) -> list[str]:
+        return [h.strip() for h in self.allowed_hosts.split(",") if h.strip()]
 
     @property
     def wikipedia_lang_list(self) -> list[str]:
