@@ -30,7 +30,8 @@ zugeschnitten. Alle Nachweise: [docs/bilder](docs/bilder/README.md).</sub>
 
 | | |
 |---|---|
-| Rechner | läuft im Heimnetz durch, 64 Bit: PC oder NUC (amd64) oder Raspberry Pi 4/5 (arm64) |
+| Rechner | läuft im Heimnetz durch, 64 Bit: PC oder NUC (amd64) oder Raspberry Pi (arm64), siehe unten |
+| Raspberry Pi | Pi 4 oder Pi 5 mit mindestens 4 GB und einem 64-Bit-System. Bisher nur simuliert geprüft, nicht auf einem echten Gerät |
 | System | Linux mit [Docker](https://docs.docker.com/engine/install/) und Compose. Docker Desktop unter Windows und macOS ist nicht geprüft |
 | Arbeitsspeicher | 4 GB empfohlen |
 | Speicherplatz | 10 GB frei, dazu die Musik |
@@ -43,8 +44,8 @@ zugeschnitten. Alle Nachweise: [docs/bilder](docs/bilder/README.md).</sub>
 | Internet | für Texte, Bilder, Konzerte, Podcasts und TIDAL. Die eigene Musik spielt ohne |
 
 Gemessen auf einem NUC mit rund 2900 Alben: audiobank belegt im Leerlauf etwa 250 MB Arbeitsspeicher, Lyrion etwa 650 MB; beim
-Einlesen der Musik ist es mehr. Die Images brauchen 1,3 GB Platz, Datenbank, Bilder und Zwischenspeicher zusammen knapp 4 GB. Das Image
-für den Raspberry Pi ist bisher nur in einer Emulation geprüft, nicht auf einem echten Gerät.
+Einlesen der Musik ist es mehr. Die Images brauchen 1,3 GB Platz, Datenbank, Bilder und Zwischenspeicher zusammen knapp 4 GB.
+Die 4 GB sind daraus mit Reserve geschätzt. Für Home Assistant und Sprache kommt etwas dazu: [Was du dafür brauchst](#was-du-dafür-brauchst).
 
 ## Installieren
 
@@ -160,11 +161,31 @@ audiobank lässt sich mit [Home Assistant](https://www.home-assistant.io/) verbi
 > „Spiel was wie Nick Drake im Wohnzimmer“
 
 audiobank stellt dazu bis zu 50 Titel vom Künstler und von ähnlichen aus deiner Sammlung zusammen und startet sie im
-genannten Raum. Reicht die Sammlung nicht, nimmt es das TIDAL-Radio. Auch ungenau verstandene Namen werden erkannt, und die Antwort
+genannten Raum. Verstanden werden Sätze mit einem **Künstler**, also „Spiel was wie …“. Freie Wünsche wie „Spiel entspannte Musik
+zum Kochen“ gehen noch nicht, siehe [Geplant](#geplant-freie-wünsche). Reicht die Sammlung nicht, nimmt es das TIDAL-Radio. Auch ungenau verstandene Namen werden erkannt, und die Antwort
 kommt als Satz zum Vorlesen zurück. Es geht eingetippt in Assist oder gesprochen, wenn Home Assistant dafür eingerichtet ist.
 
 Die Schnittstelle ist mit einem eigenen Schlüssel geschützt und lässt sich auch aus Automationen aufrufen. Fertige Konfiguration
 zum Übernehmen, geprüft mit Home Assistant 2026.12.3: [docs/HOME_ASSISTANT.md](docs/HOME_ASSISTANT.md).
+
+### Was du dafür brauchst
+
+| | Zusätzlich nötig |
+|---|---|
+| Satz eintippen | Home Assistant im selben Netz. Es [empfiehlt](https://www.home-assistant.io/installation/raspberrypi/) einen Raspberry Pi 4 oder 5 mit mindestens 2 GB |
+| Satz sprechen | dazu ein Mikrofon, zum Beispiel die Home-Assistant-App auf dem Handy, und eine Spracherkennung für beliebige Wörter wie Whisper |
+
+- **Whisper** braucht laut [Home Assistant](https://www.home-assistant.io/voice_control/voice_remote_local_assistant/) auf einem Raspberry Pi 4
+  rund 8 Sekunden je Satz, auf einem Intel NUC unter einer Sekunde. Fürs Sprechen ist deshalb ein PC oder NUC besser.
+- **Speech-to-Phrase**, die schnelle Erkennung für den Raspberry Pi, reicht nicht. Sie kennt nur
+  [vorgegebene Sätze](https://www.home-assistant.io/blog/2025/02/13/voice-chapter-9-speech-to-phrase/), hier kann aber jeder Künstlername vorkommen.
+- **Alles auf einem Rechner** (audiobank, Lyrion, Home Assistant, Whisper): 8 GB Arbeitsspeicher. Das ist geschätzt, nicht gemessen.
+
+### Geplant: freie Wünsche
+
+„Spiel entspannte Musik zum Kochen“ soll später ein kleines Sprachmodell verstehen, das bei dir zu Hause läuft, zum Beispiel über Ollama.
+**Das gibt es noch nicht.** Ein Raspberry Pi wird dafür voraussichtlich nicht reichen. Grob geschätzt braucht es einen neueren PC oder NUC
+mit 16 GB Arbeitsspeicher; eine Grafikkarte macht die Antworten deutlich schneller. Gemessen ist davon noch nichts.
 
 ## Entwicklung
 
