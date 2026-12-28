@@ -68,6 +68,7 @@ from app.services.releases import NewReleaseService
 from app.services.scrobbler import Scrobbler
 from app.services.tidal_photos import TidalPhotos
 from app.services.user_stats import UserStatsService
+from app.services.wishes import WishReader
 from app.services.zones import ZoneSettingsService
 from app.static import mount_frontend
 
@@ -149,6 +150,10 @@ def create_app(
         app.state.audiobooks = audiobook_service
         app.state.ratings = RatingService(sessionmaker, lms_client)
         app.state.audiobook_files = AudiobookFiles(lms_client)
+        app.state.wish_reader = None
+        if settings.ollama_url:
+            app.state.wish_reader = WishReader(settings.ollama_url, settings.ollama_model, settings.ollama_timeout_s)
+            app.state.wish_reader.warm_soon()
 
 
         def use_token(token: str | None) -> None:  # the same token opens ListenBrainz' most played albums
@@ -190,6 +195,8 @@ def create_app(
             for task in tasks:
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await task
+            if app.state.wish_reader:
+                await app.state.wish_reader.aclose()
             await app.state.audiobook_files.aclose()
             await audiobook_service.aclose()
             await lms_client.aclose()

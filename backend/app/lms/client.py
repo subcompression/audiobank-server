@@ -285,6 +285,15 @@ class LMSClient:
         res = await self.request(SERVER, cmd)
         return [Album.model_validate(a) for a in res.get("albums_loop", [])]
 
+    async def genres(self) -> dict[int, str]:
+        """The genres in the files, as they are written there."""
+        res = await self.request(SERVER, ["genres", 0, 2000])
+        return {int(g["id"]): str(g["genre"]) for g in res.get("genres_loop", []) if g.get("genre")}
+
+    async def genre_album_ids(self, genre_id: int) -> list[int]:
+        res = await self.request(SERVER, ["albums", 0, 5000, f"genre_id:{int(genre_id)}", "tags:l"])
+        return [int(a["id"]) for a in res.get("albums_loop", [])]
+
     async def album_count(self, *, artist_id: int | None = None, query: str | None = None) -> int:
         """How many albums a listing with these filters has (for paging from its end)."""
         cmd: list[Arg] = ["albums", 0, 1]

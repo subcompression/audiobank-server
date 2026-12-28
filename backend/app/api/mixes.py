@@ -161,14 +161,16 @@ async def mixes(request: Request) -> dict:
 
 
 async def draw_tracks(lms, members: list[Artist], rng: random.Random, books: set[int] = frozenset(),
-                      stars: dict[int, int] | None = None) -> list[Track]:
+                      stars: dict[int, int] | None = None, *, only: set[int] | None = None) -> list[Track]:
     """Tracks of these artists from the library, interleaved; no audiobooks. Albums with many stars come
-    up more often, those with one star never; without stars every artist gets the same share."""
+    up more often, those with one star never; without stars every artist gets the same share.
+    `only`: nothing but these albums."""
     stars = stars or {}
     per_artist = await asyncio.gather(*(lms.artist_tracks(a.lms_contributor_id) for a in members if a.lms_contributor_id))
     pools: list[list[tuple[Track, float]]] = []
     for tracks in per_artist:
-        weighed = [(t, WEIGHT[stars.get(t.album_id, 3)]) for t in tracks if t.album_id not in books]
+        weighed = [(t, WEIGHT[stars.get(t.album_id, 3)]) for t in tracks
+                  if t.album_id not in books and (only is None or t.album_id in only)]
         if pool := [(t, w) for t, w in weighed if w > 0]:
             pools.append(pool)
     # an artist whose albums are liked gets up to twice the usual share

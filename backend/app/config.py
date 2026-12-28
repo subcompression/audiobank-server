@@ -27,6 +27,12 @@ class Settings(BaseSettings):
     # player whose TIDAL account is used for search/browse (default: first connected player)
     tidal_player_id: str | None = None
 
+    # Free wishes by voice ("was Jazziges aus den Sechzigern"): a language model on your own computer, run by
+    # Ollama. Empty = off. Nothing leaves your network.
+    ollama_url: str | None = None  # e.g. http://localhost:11434
+    ollama_model: str = "qwen3.5:4b"
+    ollama_timeout_s: float = 15.0
+
     # Backend
     database_url: str = "sqlite+aiosqlite:///./data/linernotes.db"
     data_dir: str = "./data"
@@ -80,12 +86,12 @@ class Settings(BaseSettings):
     # check. The ratings quoted in Wikipedia articles don't depend on this.
     press_reviews_enabled: bool = False
 
-    @field_validator("lms_username", "lms_password", "tidal_player_id", "music_path", "listenbrainz_user", "listenbrainz_token", mode="before")
+    @field_validator("lms_username", "lms_password", "tidal_player_id", "music_path", "listenbrainz_user", "listenbrainz_token", "ollama_url", mode="before")
     @classmethod
     def _empty_is_none(cls, v):
         return v or None
 
-    @field_validator("nominatim_url", "overpass_url", "source_url", mode="before")
+    @field_validator("nominatim_url", "overpass_url", "source_url", "ollama_model", mode="before")
     @classmethod
     def _empty_is_default(cls, v, info):
         return v or cls.model_fields[info.field_name].default

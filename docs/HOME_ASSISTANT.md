@@ -43,6 +43,91 @@ POST /api/voice/room
 
 Es zählt nur der letzte Wunsch. Ist keiner offen, kommt `"reason": "nothing_open"`.
 
+## Freie Wünsche
+
+„Leg mal was Jazziges aus den Sechzigern in der Küche auf, 20 Prozent“: ein ganzer Satz statt Künstler und Raum.
+Ohne `OLLAMA_URL` ist das aus, alles andere verhält sich gleich.
+
+```
+POST /api/voice/wish
+{"wish": "Leg mal was Jazziges aus den Sechzigern in der Küche auf, 20 Prozent"}
+```
+
+`room`, `volume` und `play` gehen wie oben. Die Rückfrage nach dem Raum auch, die Antwort geht ebenfalls an `/api/voice/room`.
+
+| Wunsch | wer ihn liest |
+|---|---|
+| Raum, Lautstärke, Jahrzehnt | immer fester Code, nie das Modell |
+| „was wie Slint“, „in Richtung Slint“, „wie Slint, aber ruhiger“ | fester Code |
+| „Radiohead“, „Kind of Blue von Miles Davis“, „das neue Album von Low“ | fester Code, wenn der Name in der Sammlung steht |
+| Musikrichtung, Stimmung, Anlass, alles andere | Sprachmodell |
+
+- Was das Modell nennt, zählt nur, wenn es im Satz steht (Künstler, Album, Musikrichtung) und in der Sammlung vorkommt.
+  Findet sich nichts, sagt audiobank das und spielt nichts.
+- Musikrichtungen sind die Tags der Künstler (ListenBrainz). Für Künstler ohne Tags zählt das Genre in den Dateien.
+- Jahrzehnte richten sich nach dem Jahr der ersten Veröffentlichung.
+- **Stimmungen sind geschätzt.** Die Sammlung kennt keine. audiobank leitet sie aus den Musikrichtungen der Künstler ab
+  (Tabelle `MOODS` in `services/wishes.py`): ruhig, entspannt, fröhlich, melancholisch, energisch, tanzbar, düster.
+  Beurteilt wird der Künstler, nicht der einzelne Titel. Künstler ohne Tags kommen dabei nicht vor.
+- Bis zu 50 Titel von höchstens zwölf Künstlern, jedes Mal neu gemischt. Sterne zählen wie in den Mixes. Keine Hörbücher.
+
+### Sprachmodell einrichten
+
+[Ollama](https://ollama.com) auf dem eigenen Rechner, am besten auf demselben wie audiobank. Das Modell `qwen3.5:4b` braucht
+rund 3,5 GB Platz und 4 GB Arbeitsspeicher, solange es geladen ist, und es bleibt geladen.
+
+```bash
+ollama pull qwen3.5:4b
+```
+
+In der `.env`: `OLLAMA_URL=http://<Rechner>:11434`. Beim Start lädt audiobank das Modell und lässt es die immer gleiche
+Anweisung einmal lesen; danach dauert ein Wunsch etwa zwei Sekunden (gemessen auf einem Core i7-1260P mit sechs Kernen, ohne
+Grafikkarte). Direkt nach einem Neustart von Ollama dauert der erste länger. Ollama hat keinen Zugangsschutz: nicht ins Internet
+freigeben.
+
+### Home Assistant (Entwurf, noch nicht ausprobiert)
+
+`audiobank.yaml`, zusätzlich:
+
+```yaml
+audiobank_wish:
+  url: "http://localhost:8000/api/voice/wish"
+  method: post
+  content_type: "application/json"
+  timeout: 25
+  headers:
+    Authorization: !secret audiobank_key
+  payload: "{{ {'wish': wunsch} | tojson }}"
+```
+
+`automations.yaml`: **ersetzt** `audiobank_musik_wie`. Beide zusammen würden bei „Spiel was wie …“ zweimal auslösen.
+`audiobank_raum` bleibt.
+
+```yaml
+- id: audiobank_wunsch
+  alias: "audiobank: freier Musikwunsch"
+  description: Schickt den ganzen Satz an audiobank und spricht die Antwort.
+  mode: parallel
+  triggers:
+    - trigger: conversation
+      command:
+        - "(Spiel|Spiele) {wunsch}"
+        # „Mach“ und „Leg“ nur mit „was“, „etwas“ oder „Musik“, sonst fängt der Satz „Mach das Licht an“ ab
+        - "(Mach|Mache|Leg|Lege) [mir] [bitte] [mal] (was|etwas|irgendwas|Musik) {wunsch}"
+        - "(Mach|Mache|Leg|Lege) (im|in der|in dem) {ort} [bitte] [mal] (was|etwas|irgendwas|Musik) {wunsch}"
+        - "Ich (möchte|will|würde gerne) {wunsch} hören"
+  conditions: []
+  actions:
+    - action: rest_command.audiobank_wish
+      data:
+        wunsch: "{{ trigger.sentence }}"
+      response_variable: antwort
+      continue_on_error: true
+    - set_conversation_response: >-
+        {{ antwort.content.say if antwort is defined and antwort.status == 200
+           else 'audiobank ist gerade nicht erreichbar.' }}
+```
+
 ## Zugangsschlüssel
 
 audiobank legt ihn beim ersten Start an, nur für den eigenen Benutzer lesbar:

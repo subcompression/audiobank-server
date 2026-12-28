@@ -6,6 +6,10 @@ Header: Authorization: Bearer <key from data/…/voice_key.txt>
 A volume in the wish ("in der Küche auf 20 %") is set before the music starts, in all rooms grouped with it. When the answer asks
 for the room, POST /api/voice/room {"room": "Küche"} within two minutes plays the open wish there.
 
+POST /api/voice/wish {"wish": "Leg mal was Jazziges aus den Sechzigern in der Küche auf"} takes a whole sentence.
+Plain wishes (an artist, an album, "was wie …") are answered as above; the rest is read by a language model on
+your own computer (app.services.wishes, off without OLLAMA_URL).
+
 The answer is always 200 with `ok` and a sentence to speak in `say`, also when nothing was found –
 a voice assistant has to say something in either case. Only a wrong key (401) and an invalid request
 (422) are errors. Without a volume in the wish it is left alone.
@@ -17,6 +21,7 @@ import asyncio
 import logging
 import random
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Annotated, Literal
 
@@ -24,17 +29,18 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 
-from app.api.mixes import MIX_ARTISTS, MIX_MIN_ARTISTS, draw_tracks, mix_artists
+from app.api.mixes import MIX_ARTISTS, MIX_MIN_ARTISTS, _similar, draw_tracks, mix_artists
 from app.api.phone import is_phone
 from app.api.players import group_members
 from app.api.search import Tidal
-from app.db.models import Artist, ArtistSimilar
+from app.db.models import Album, AlbumArtist, Artist, ArtistSimilar, ArtistTag
 from app.deps import LMS, Zones
 from app.lms.client import LMSClient, LMSError
 from app.lms.models import Player
 from app.lms.tidal import TidalClient, TidalUnavailable
-from app.providers.matching import normalize
-from app.services import access_key, voice
+from app.providers.matching import normalize, spoken_similarity, strip_edition
+from app.services import access_key, voice, wishes
+from app.services.album_versions import SOURCE_ORDER, source_of
 from app.services.artist_groups import artist_key
 from app.services.zones import VolumeLockedError, ZoneSettingsService
 
@@ -55,6 +61,7 @@ class OpenWish:
     wish: str
     volume: int | None
     play: bool
+    free: bool = False  # a whole sentence, see voice_wish
 
 
 def _require_key(request: Request, authorization: Annotated[str, Header()] = "") -> None:
@@ -70,6 +77,13 @@ class VoicePlayBody(BaseModel):
     play: bool = Field(True, description="false: only say what would be played")
 
 
+class VoiceWishBody(BaseModel):
+    wish: str = Field(min_length=1, max_length=300, description="the whole sentence, room and volume included")
+    room: str | None = Field(None, max_length=100, description="empty: taken from the sentence")
+    volume: int | None = Field(None, ge=0, le=100, description="empty: taken from the sentence; else left alone")
+    play: bool = Field(True, description="false: only say what would be played")
+
+
 class VoiceRoomBody(BaseModel):
     room: str = Field(min_length=1, max_length=100, description="the answer to the question for the room")
 
@@ -78,7 +92,8 @@ class VoiceAnswer(BaseModel):
     ok: bool
     say: str
     reason: Literal["artist_unsure", "artist_unknown", "no_music", "room_missing", "room_unknown",
-                    "room_unsure", "room_offline", "volume_fixed", "nothing_open", "lyrion"] | None = None
+                    "room_unsure", "room_offline", "volume_fixed", "nothing_open", "lyrion", "album_unknown", "genre_unknown",
+                    "nothing_fits", "not_understood", "wishes_off", "model_silent"] | None = None
     artist: str | None = None
     room: str | None = None
     player_id: str | None = None
@@ -86,6 +101,8 @@ class VoiceAnswer(BaseModel):
     artists: list[str] = []
     tracks: int = 0
     volume: int | None = None  # set before the music started
+    album: str | None = None
+    understood: str | None = None  # a free wish, in short: "Jazz aus den Sechzigern"
 
 
 def _no(reason: str, say: str, **more) -> VoiceAnswer:
@@ -165,6 +182,23 @@ async def voice_play(body: VoicePlayBody, request: Request, lms: LMS, zones: Zon
     return await _answer(voice.clean_wish(wish), room, volume, body.play, request, lms, zones, tidal)
 
 
+@router.post("/wish", dependencies=[Depends(_require_key)])
+async def voice_wish(body: VoiceWishBody, request: Request, lms: LMS, zones: Zones, tidal: Tidal) -> VoiceAnswer:
+    """A whole sentence in free words. Room and volume are read here, never by the model."""
+    if request.app.state.wish_reader is None:
+        return _no("wishes_off", "Freie Musikwünsche sind in audiobank nicht eingeschaltet.")
+    wish, volume = voice.split_volume(body.wish)
+    room, room_volume = voice.split_volume(body.room or "")
+    volume = next((v for v in (body.volume, room_volume, volume) if v is not None), None)
+    if not room:
+        try:
+            players = [p for p in (await lms.server_status()).players if not zones.get(p.playerid).hidden]
+        except LMSError:
+            players = []  # _answer says so
+        room, wish = next(((r, rest) for r, rest in wishes.places(wish) if voice.match_rooms(r, players)), ("", wish))
+    return await _answer(wishes.bare_wish(wish), room, volume, body.play, request, lms, zones, tidal, free=True)
+
+
 @router.post("/room", dependencies=[Depends(_require_key)])
 async def voice_room(body: VoiceRoomBody, request: Request, lms: LMS, zones: Zones, tidal: Tidal) -> VoiceAnswer:
     """The answer to a question for the room."""
@@ -173,26 +207,36 @@ async def voice_room(body: VoiceRoomBody, request: Request, lms: LMS, zones: Zon
         return _no("nothing_open", "Gerade ist kein Musikwunsch offen. Sag zum Beispiel: Spiel was wie Nick Drake in der Küche.")
     room, volume = voice.split_volume(body.room)
     return await _answer(open_wish.wish, room, open_wish.volume if volume is None else volume, open_wish.play,
-                         request, lms, zones, tidal)
+                         request, lms, zones, tidal, free=open_wish.free)
 
 
 async def _answer(wish: str, room: str, volume: int | None, play: bool, request: Request, lms: LMSClient,
-                  zones: ZoneSettingsService, tidal: TidalClient) -> VoiceAnswer:
+                  zones: ZoneSettingsService, tidal: TidalClient, *, free: bool = False) -> VoiceAnswer:
     try:
         artist, player = await _find_room(wish, room, lms, zones)
-        answer = player if isinstance(player, VoiceAnswer) else await _play(
+        answer = player if isinstance(player, VoiceAnswer) else await (_play_free if free else _play)(
             artist, player, volume, play, request, lms, zones, tidal)
     except LMSError as exc:
         log.warning("voice: %s", exc)
         artist, answer = wish, _no("lyrion", "Der Musikserver antwortet gerade nicht.")
     asks = answer.reason in ASKS_ROOM
-    request.app.state.voice_open = OpenWish(time.monotonic(), artist, volume, play) if asks else None
+    request.app.state.voice_open = OpenWish(time.monotonic(), artist, volume, play, free) if asks else None
     log.info("voice: %r in %r at %s -> %s %s", wish, room, volume, answer.reason or answer.source, answer.artist or "")
     return answer
 
 
-async def _play(wish: str, player: Player, volume: int | None, play: bool, request: Request, lms: LMSClient,
-                zones: ZoneSettingsService, tidal: TidalClient) -> VoiceAnswer:
+@dataclass(slots=True)
+class Place:
+    """Where a wish is played, and how loud."""
+
+    player: Player
+    where: str  # "in der Küche und im Bad"
+    loud: str  # what to say about the volume
+    volume: int | None
+    set_volume: Callable[[], Awaitable[None]]  # before the music, or it starts at the old volume
+
+
+async def _prepare(player: Player, volume: int | None, lms: LMSClient, zones: ZoneSettingsService) -> Place | VoiceAnswer:
     on_device = is_phone(player.playerid)  # its volume is not Lyrion's to set
     target = None
     if volume is not None and not on_device:
@@ -214,6 +258,23 @@ async def _play(wish: str, player: Player, volume: int | None, play: bool, reque
                     stays += f" {voice.room_name(names[member])} bleibt fest auf {exc.fixed_volume} Prozent."
     rooms = [player.name, *(n for m, n in names.items() if m != player.playerid and not zones.get(m).hidden)]
     where = " und ".join(dict.fromkeys(voice.in_room(n) for n in rooms))
+    loud = "" if target is None else f" Lautstärke {target} Prozent.{stays}"
+    if volume is not None and on_device:
+        loud = " Die Lautstärke stellst du am Gerät selbst ein."
+
+    async def set_volume() -> None:
+        # Lyrion may copy each change to the whole group: the lowest limit comes last and holds
+        for member, level in sorted(targets.items(), key=lambda t: t[1], reverse=True):
+            await lms.set_volume(member, level)
+
+    return Place(player, where, loud, target, set_volume)
+
+
+async def _play(wish: str, player: Player, volume: int | None, play: bool, request: Request, lms: LMSClient,
+                zones: ZoneSettingsService, tidal: TidalClient) -> VoiceAnswer:
+    place = await _prepare(player, volume, lms, zones)
+    if isinstance(place, VoiceAnswer):
+        return place
     async with request.app.state.db_sessionmaker() as session:
         # the comparison takes a moment for some thousand names: not in the event loop
         known = await _known_artists(session)
@@ -241,29 +302,232 @@ async def _play(wish: str, player: Player, volume: int | None, play: bool, reque
         radio = await _tidal_radio(tidal, name) if len(members) < MIX_MIN_ARTISTS else None
 
     found = {"artist": name, "room": player.name, "player_id": player.playerid}
-    loud = "" if target is None else f" Lautstärke {target} Prozent.{stays}"
-    if volume is not None and on_device:
-        loud = " Die Lautstärke stellst du am Gerät selbst ein."
-
-    async def set_volume() -> None:  # before the music, or it starts at the old volume
-        # Lyrion may copy each change to the whole group: the lowest limit comes last and holds
-        for member, level in sorted(targets.items(), key=lambda t: t[1], reverse=True):
-            await lms.set_volume(member, level)
-
     if radio is None:
         tracks = await draw_tracks(lms, members, random.Random(), await request.app.state.audiobooks.album_ids(),
                                    await request.app.state.ratings.by_album())
         if not tracks:
             return _no("no_music", f"Zu {name} habe ich keine Musik gefunden.", **found)
         if play:
-            await set_volume()
+            await place.set_volume()
             await lms.queue_control(player.playerid, "load", track_id=",".join(str(t.id) for t in tracks))
         only_own = len(members) == 1 and members[0].id in match.sure.spellings
-        say = (f"Ähnliches zu {name} habe ich nicht, ich spiele Titel von {name} {where}." if only_own
-               else f"Ich spiele Musik wie {name} {where}.")
-        return VoiceAnswer(ok=True, say=say + loud, volume=target, source="library", artists=[a.name for a in members],
+        say = (f"Ähnliches zu {name} habe ich nicht, ich spiele Titel von {name} {place.where}." if only_own
+               else f"Ich spiele Musik wie {name} {place.where}.")
+        return VoiceAnswer(ok=True, say=say + place.loud, volume=place.volume, source="library", artists=[a.name for a in members],
                            tracks=len(tracks), **found)
     if play:
-        await set_volume()
+        await place.set_volume()
         await tidal.play(player.playerid, "play", url=radio[1])
-    return VoiceAnswer(ok=True, say=f"Ich spiele das TIDAL-Radio zu {name} {where}.{loud}", volume=target, source="tidal", **found)
+    return VoiceAnswer(ok=True, say=f"Ich spiele das TIDAL-Radio zu {name} {place.where}.{place.loud}", volume=place.volume, source="tidal", **found)
+
+
+# ---------------------------------------------------------------- free wishes
+
+
+async def _play_free(text: str, player: Player, volume: int | None, play: bool, request: Request, lms: LMSClient,
+                     zones: ZoneSettingsService, tidal: TidalClient) -> VoiceAnswer:
+    like = voice.clean_wish(text)
+    if like != text and not text.lower().startswith("wie ") and not wishes.has_more(like):  # "was wie Nick Drake": no model needed
+        return await _play(like, player, volume, play, request, lms, zones, tidal)
+    place = await _prepare(player, volume, lms, zones)
+    if isinstance(place, VoiceAnswer):
+        return place
+    async with request.app.state.db_sessionmaker() as session:
+        known = await _known_artists(session)
+        tags = list((await session.scalars(select(func.lower(ArtistTag.tag)).distinct())).all())
+        albums = await _own_albums(session, await request.app.state.audiobooks.album_ids())
+    own = [k for k in known if k.in_library]
+    wish, artist = await asyncio.to_thread(_plain_wish, text, own, tags, albums)
+    if wish is None:
+        try:
+            raw = await request.app.state.wish_reader.read(text)
+        except wishes.WishReaderError as exc:
+            log.warning("voice: %s", exc)
+            return _no("model_silent", "Das Sprachmodell antwortet gerade nicht. Einfache Wünsche gehen trotzdem, "
+                                       "zum Beispiel: Spiel was wie Nick Drake.", room=player.name)
+        wish = await asyncio.to_thread(wishes.checked, raw, text, tags)
+        log.info("voice: %r -> %s -> %s", text, raw, wish)
+        if wish.empty:
+            return _no("not_understood", "Das habe ich nicht verstanden. Nenn mir einen Künstler, ein Album, "
+                                         "eine Musikrichtung oder eine Stimmung.", room=player.name)
+        if wish.artist:
+            match = await asyncio.to_thread(voice.match_artist, wish.artist, known if wish.similar else own)
+            if match.sure is None and not (wish.similar and not wish.mood):
+                if match.maybe:
+                    names = " oder ".join(a.spoken for a in match.maybe)
+                    return _no("artist_unsure", f"{wish.artist} finde ich nicht. Meintest du {names}?", room=player.name)
+                return _no("artist_unknown", f"{wish.artist} ist nicht in deiner Sammlung.", room=player.name)
+            artist = match.sure
+    if wish.artist and wish.similar and not wish.mood:
+        return await _play(wish.artist, player, volume, play, request, lms, zones, tidal)
+    if wish.album:
+        return await _play_album(wish, artist, albums, place, play, lms)
+    return await _play_choice(wish, artist, place, play, request, lms)
+
+
+@dataclass(slots=True)
+class OwnAlbum:
+    lms_id: int
+    title: str
+    artist_id: int
+    artist: str
+    year: int | None
+    kind: str | None
+
+
+async def _own_albums(session, books: set[int]) -> list[OwnAlbum]:
+    rows = (await session.execute(
+        select(Album.lms_album_id, Album.title, Artist.id, Artist.name, Album.first_release_year, Album.primary_type)
+        .join(AlbumArtist, AlbumArtist.album_id == Album.id).join(Artist, Artist.id == AlbumArtist.artist_id)
+        .where(Album.in_library.is_(True), Album.lms_album_id.is_not(None), AlbumArtist.position == 0)
+    )).all()
+    return [OwnAlbum(*r) for r in rows if r[0] not in books]
+
+
+def _find_albums(title: str, artist: voice.Known | None, albums: list[OwnAlbum]) -> list[OwnAlbum]:
+    """The album in all its versions, or nothing. Without an artist the title has to be nearly right."""
+    own = [a for a in albums if artist is None or a.artist_id in artist.spellings]
+    scored = [(spoken_similarity(title, strip_edition(a.title)), a) for a in own]
+    top = max((s for s, _ in scored), default=0.0)
+    if top < (voice.SURE if artist else voice.SURE_FOREIGN):
+        return []
+    best = sorted((a for s, a in scored if s == top), key=lambda a: len(a.title))  # the plain edition first
+    return [a for a in best if artist_key(a.artist) == artist_key(best[0].artist)
+            and normalize(a.title) == normalize(best[0].title)]
+
+
+def _newest(artist: voice.Known, albums: list[OwnAlbum]) -> list[OwnAlbum]:
+    own = [a for a in albums if a.artist_id in artist.spellings and a.year]
+    own = [a for a in own if a.kind == "Album"] or own  # rather than a single or an EP
+    top = max((a.year for a in own), default=None)
+    best = [a for a in own if a.year == top]
+    return [a for a in best if normalize(a.title) == normalize(best[0].title)]
+
+
+def _plain_wish(text: str, known: list[voice.Known], tags: list[str], albums: list[OwnAlbum],
+                ) -> tuple[wishes.Wish | None, voice.Known | None]:
+    """Wishes that need no model: an artist, an album. None: not that plain."""
+    def sure(name: str, limit: float) -> voice.Known | None:
+        match = voice.match_artist(name, known)
+        return match.sure if match.sure and spoken_similarity(name, match.sure.spoken) >= limit else None
+
+    if name := wishes.like_whom(text):  # "in Richtung Slint, aber ruhiger"
+        match = voice.match_artist(name, known)
+        mood = wishes.spoken_mood(text.replace(name, " "))
+        if match.sure and (mood or not wishes.has_more(text)):
+            return wishes.Wish(artist=match.sure.spoken, similar=True, mood=mood), match.sure
+    if (name := wishes.newest_of(text)) and (artist := sure(name, voice.SURE)):
+        return wishes.Wish(artist=artist.spoken, album=wishes.NEWEST), artist
+    if (parts := wishes.album_by(text)) and (artist := sure(parts[1], voice.SURE)) and _find_albums(parts[0], artist, albums):
+        return wishes.Wish(artist=artist.spoken, album=parts[0]), artist
+    name = wishes.music_of(text)
+    if wishes.names_genre_or_mood(name, tags):  # "Soul" is not the band of that name
+        exact = next((k for k in known if normalize(k.spoken) == normalize(name)), None)
+        if exact is None or len(normalize(name).split()) < 2:
+            return None, None
+    if artist := sure(name, voice.SURE_FOREIGN):
+        return wishes.Wish(artist=artist.spoken), artist
+    if len(normalize(text)) >= 4 and _find_albums(text, None, albums):
+        return wishes.Wish(album=text), None
+    return None, None
+
+
+async def _play_album(wish: wishes.Wish, artist: voice.Known | None, albums: list[OwnAlbum], place: Place, play: bool,
+                      lms: LMSClient) -> VoiceAnswer:
+    if wish.album == wishes.NEWEST:
+        found = _newest(artist, albums) if artist else []
+        missing = (f"Von {artist.spoken} habe ich kein Album in deiner Sammlung." if artist
+                   else "Von wem das neue Album sein soll, habe ich nicht verstanden.")
+    else:
+        found = await asyncio.to_thread(_find_albums, wish.album, artist, albums)
+        missing = f"Das Album {wish.album}{f' von {artist.spoken}' if artist else ''} ist nicht in deiner Sammlung."
+    if not found:
+        return _no("album_unknown", missing, room=place.player.name, artist=artist.spoken if artist else None)
+    versions = [a for a in await asyncio.gather(*(lms.album(f.lms_id) for f in found[:5])) if a]
+    if not versions:
+        return _no("album_unknown", missing, room=place.player.name)
+    album = min(versions, key=lambda a: SOURCE_ORDER.get(source_of(a), 9))  # files before streams
+    by = artist.spoken if artist else voice.Known(0, found[0].artist, True).spoken
+    tracks = await lms.album_tracks(album.id)
+    if not tracks:
+        return _no("no_music", f"Zu {album.album} habe ich keine Titel gefunden.", room=place.player.name)
+    if play:
+        await place.set_volume()
+        await lms.queue_control(place.player.playerid, "load", album_id=album.id)
+    which = f"das neueste Album von {by} in deiner Sammlung: {album.album}," if wish.album == wishes.NEWEST else f"{album.album} von {by}"
+    return VoiceAnswer(ok=True, say=f"Ich spiele {which} {place.where}.{place.loud}", artist=by, album=album.album,
+                       room=place.player.name, player_id=place.player.playerid, source="library", artists=[by],
+                       tracks=len(tracks), volume=place.volume, understood=f"Album {album.album}")
+
+
+NOBODY = {"various artists", "various", "diverse", "diverse interpreten", "verschiedene interpreten", "unknown artist"}
+
+
+async def _candidates(session) -> list[wishes.Candidate]:
+    rows = (await session.execute(
+        select(Artist.id, Artist.name).where(Artist.in_library.is_(True), Artist.lms_contributor_id.is_not(None)))).all()
+    found = {i: wishes.Candidate(i, n, {}, {}) for i, n in rows if normalize(n) not in NOBODY}
+    for i, tag, weight in (await session.execute(select(ArtistTag.artist_id, func.lower(ArtistTag.tag), ArtistTag.weight))).all():
+        if i in found:
+            found[i].tags[tag] = max(found[i].tags.get(tag, 0), weight or 1)
+    for album, artist, year in (await session.execute(
+            select(Album.lms_album_id, AlbumArtist.artist_id, Album.first_release_year)
+            .join(AlbumArtist, AlbumArtist.album_id == Album.id)
+            .where(Album.in_library.is_(True), Album.lms_album_id.is_not(None)))).all():
+        if artist in found:
+            found[artist].albums[album] = year
+    return list(found.values())
+
+
+async def _by_file_genre(lms: LMSClient, wish: wishes.Wish, candidates: list[wishes.Candidate]) -> dict[int, set[int]]:
+    """For artists without tags: their albums whose files name the genre."""
+    tags = {wishes.plain_tag(t) for tags in wish.genres.values() for t in tags}
+    ids = [i for i, name in (await lms.genres()).items()  # "Pop, Indie Pop/Folk": several in one
+           if any(wishes.plain_tag(part) in tags for part in name.replace("/", ",").replace("&", ",").split(","))]
+    albums = {a for found in await asyncio.gather(*(lms.genre_album_ids(i) for i in ids)) for a in found}
+    return {c.id: hits for c in candidates if not c.tags and (hits := albums & set(c.albums))}
+
+
+async def _play_choice(wish: wishes.Wish, artist: voice.Known | None, place: Place, play: bool, request: Request,
+                       lms: LMSClient) -> VoiceAnswer:
+    """An artist's own titles, or a draw from genre, mood and decade."""
+    room = {"room": place.player.name, "player_id": place.player.playerid}
+    if wish.unknown_genres and not wish.genres:
+        return _no("genre_unknown", f"Zu {' und '.join(wish.unknown_genres)} habe ich nichts in deiner Sammlung.", **room)
+    only: set[int] | None = None
+    hint = ""
+    async with request.app.state.db_sessionmaker() as session:
+        if artist and wish.similar:  # "wie Slint, aber ruhiger"
+            near: dict[int, None] = {}
+            for i in artist.spellings:
+                near |= dict.fromkeys(a.id for _, a in await _similar(session, await session.get(Artist, i), in_library=True) if a)
+            by_id = {c.id: c for c in await _candidates(session)}
+            fits = [i for i in near if i in by_id and i not in artist.spellings
+                    and wishes.mood_score(wish.mood, by_id[i].tags) >= wishes.MOOD_SCORE]
+            picked = [by_id[i] for i in fits[:MIX_ARTISTS]]
+            what = f"{wishes.MOODS[wish.mood].music} Musik in der Art von {artist.spoken}"
+        elif artist:  # a mood says nothing about single titles: all of the artist counts
+            by_id = {c.id: c for c in await _candidates(session)}
+            picked = [by_id[i] for i in artist.spellings if i in by_id]
+            what = f"Musik von {artist.spoken}"
+            if wish.mood:
+                hint = f" Einzelne {wishes.MOODS[wish.mood].music} Titel kann ich noch nicht heraussuchen."
+            if wish.decade is not None:
+                only = {a for c in picked for a, y in c.albums.items() if y and wish.decade <= y < wish.decade + 10}
+                what += f" {wishes.decade_name(wish.decade)}"
+        else:
+            candidates = await _candidates(session)
+            by_genre = await _by_file_genre(lms, wish, candidates) if wish.genres else {}
+            picked, only = wishes.choose(candidates, wish, by_genre, random.Random())
+            what = wishes.described(wish)
+        members = [a for c in picked if (a := await session.get(Artist, c.id))]
+    tracks = await draw_tracks(lms, members, random.Random(), await request.app.state.audiobooks.album_ids(),
+                               await request.app.state.ratings.by_album(), only=only) if members else []
+    if not tracks:
+        return _no("nothing_fits", f"Ich habe {what} verstanden, finde dazu aber nichts in deiner Sammlung.", understood=what, **room)
+    if play:
+        await place.set_volume()
+        await lms.queue_control(place.player.playerid, "load", track_id=",".join(str(t.id) for t in tracks))
+    return VoiceAnswer(ok=True, say=f"Ich spiele {what} {place.where}.{place.loud}{hint}", understood=what, volume=place.volume,
+                       artist=artist.spoken if artist else None, source="library", artists=[a.name for a in members],
+                       tracks=len(tracks), **room)
