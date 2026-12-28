@@ -1,5 +1,6 @@
 import { Fragment, useState } from "react";
 import { ConcertSettings } from "../components/ConcertSettings";
+import { ListenBrainzSettings } from "../components/ListenBrainzSettings";
 import { LibraryCleanup } from "../components/LibraryCleanup";
 import { Problem } from "../components/States";
 import { api } from "../api";
@@ -31,6 +32,7 @@ export function SettingsView() {
       <Zones />
       <Lyrion />
       <ConcertSettings />
+      <ListenBrainzSettings />
       <section>
         <h2 className="h-section">App</h2>
         <div className="set-row">

@@ -164,7 +164,7 @@ button.chip:hover { color: var(--text); border-color: var(--accent); }
 .appear-filters { margin: var(--s1) 0 var(--s3); }
 
 
-input[type="search"], input[type="text"] {
+input[type="search"], input[type="text"], input[type="password"] {
   width: 100%; height: 48px; padding: 0 var(--s4);
 }
 
@@ -597,12 +597,12 @@ a:hover { color: var(--accent-2); }
 .icon-btn.big:hover { background: var(--accent-2); color: var(--accent-ink); }
 
 /* inputs: white field, grey frame, blue focus ring */
-input[type="search"], input[type="text"], .device-name input {
+input[type="search"], input[type="text"], input[type="password"], .device-name input {
   border-radius: var(--radius); background: var(--bg); border: 1px solid var(--line-strong);
   font-weight: 400;
   line-height: inherit; color: var(--text);
 }
-input[type="search"]:focus, input[type="text"]:focus {
+input[type="search"]:focus, input[type="text"]:focus, input[type="password"]:focus {
   outline: none; border-color: var(--link); box-shadow: inset 0 0 0 1px var(--link);
 }
 .topbar-form input[type="search"] { border-radius: var(--radius); }

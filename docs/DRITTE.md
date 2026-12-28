@@ -38,7 +38,7 @@ Sie liegen nicht im Repository, ausgenommen die Screenshots ([Nachweise](bilder/
 | Wikipedia | Texte unter CC BY-SA 4.0, gekürzt, mit Link zum Artikel |
 | Wikimedia Commons | Fotos mit Link zur Dateiseite, dort stehen Urheber und Lizenz |
 | OpenStreetMap (Nominatim, Overpass) | © OpenStreetMap-Mitwirkende, ODbL |
-| MusicBrainz, ListenBrainz | höchstens eine Abfrage pro Sekunde; geschäftliche Nutzung mit MetaBrainz klären |
+| MusicBrainz, ListenBrainz | höchstens eine Abfrage pro Sekunde; geschäftliche Nutzung mit MetaBrainz klären. Gehörtes wird nur gemeldet, wenn in den Einstellungen ein eigenes ListenBrainz-Konto verbunden ist |
 | TIDAL | über das Plugin in Lyrion und das eigene Konto, nur privat |
 | Songkick | nur der eigene Kalender, nur privat |
 | Apple-Podcast-Verzeichnis | nur die Suche nach Podcasts |

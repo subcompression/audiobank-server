@@ -511,6 +511,19 @@ export interface ConcertVenue {
   error: string | null;
 }
 
+/** Reporting what was heard to ListenBrainz */
+export interface ListenBrainzView {
+  connected: boolean;
+  user: string | null;
+  enabled: boolean;
+  players: { id: string; name: string; enabled: boolean }[];
+  /** heard, but not reported yet */
+  pending: number;
+  sent: number;
+  last: { title: string; artist: string; at: number } | null;
+  problem: "token" | "offline" | null;
+}
+
 export interface ConcertSearch {
   city: string | null;
   radius_km: number;

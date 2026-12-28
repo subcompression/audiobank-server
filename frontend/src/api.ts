@@ -34,6 +34,7 @@ import type {
   ZoneSettings,
   ZoneConfig,
   LyrionInfo,
+  ListenBrainzView,
   LibraryCleanup,
   LibraryProblems,
   LibraryArtist,
@@ -207,6 +208,12 @@ export const api = {
   savedConcerts: (signal?: AbortSignal) => get<{ items: SavedConcert[] }>("/api/concerts/saved", signal),
   saveConcert: (c: ConcertItem) => post<{ saved: boolean; id: string }>("/api/concerts/saved", c),
   unsaveConcert: (id: string) => del<{ saved: boolean }>(`/api/concerts/saved/${encodeURIComponent(id)}`),
+  listenBrainz: (signal?: AbortSignal) => get<ListenBrainzView>("/api/listenbrainz", signal),
+  connectListenBrainz: (token: string) => request<ListenBrainzView>("PUT", "/api/listenbrainz/token", { token }),
+  disconnectListenBrainz: () => del<ListenBrainzView>("/api/listenbrainz/token"),
+  switchListenBrainz: (enabled: boolean) => request<ListenBrainzView>("PUT", "/api/listenbrainz", { enabled }),
+  switchListenBrainzPlayer: (id: string, enabled: boolean) =>
+    request<ListenBrainzView>("PUT", "/api/listenbrainz/players", { id, enabled }),
   concertSearch: (signal?: AbortSignal) => get<ConcertSearch>("/api/concerts/search", signal),
   saveConcertSearch: (p: { city: string; radius_km: number; search_venues: boolean }) =>
     request<ConcertSearch>("PUT", "/api/concerts/search", p),

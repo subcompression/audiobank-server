@@ -24,6 +24,7 @@ from app.api import (
     later,
     library,
     library_cleanup,
+    listenbrainz,
     lms,
     me,
     mixes,
@@ -61,6 +62,7 @@ from app.services.library_sync import LibrarySync
 from app.services.phone_player import PhoneClock, Relays
 from app.services.podcasts import PodcastService
 from app.services.releases import NewReleaseService
+from app.services.scrobbler import Scrobbler
 from app.services.tidal_photos import TidalPhotos
 from app.services.user_stats import UserStatsService
 from app.services.zones import ZoneSettingsService
@@ -71,14 +73,14 @@ log = logging.getLogger(__name__)
 
 async def _dispatch_events(
     bus: EventBus, zones: ZoneSettingsService, enrichment: EnrichmentService, podcasts: PodcastService,
-    audiobook_service: AudiobookService,
+    audiobook_service: AudiobookService, scrobbler: Scrobbler,
 ) -> None:
     """Route LMS events to services that react to them (fixed volume, now-playing enrichment)."""
     queue = bus.subscribe(maxsize=1000)
     while True:
         event = await queue.get()
         for handler in (zones.handle_event, enrichment.handle_event, podcasts.handle_event,
-                        audiobook_service.handle_event):
+                        audiobook_service.handle_event, scrobbler.handle_event):
             enrichment.spawn(handler(event))
 
 
@@ -143,6 +145,13 @@ def create_app(
         audiobook_service = AudiobookService(sessionmaker, lms_client)
         app.state.audiobooks = audiobook_service
 
+
+        def use_token(token: str | None) -> None:  # the same token opens ListenBrainz' most played albums
+            providers.context.token = token or settings.listenbrainz_token
+
+        scrobbler = Scrobbler(http, lms_client, audiobook_service, settings.data_dir, use_token)
+        app.state.scrobbler = scrobbler
+
         tasks: list[asyncio.Task] = []
         if settings.lms_events_enabled:
             listener = LMSCliListener(
@@ -151,10 +160,12 @@ def create_app(
                 password=settings.lms_password.get_secret_value() if settings.lms_password else None,
             )
             tasks.append(asyncio.create_task(listener.run(), name="lms-cli"))
-            tasks.append(asyncio.create_task(_dispatch_events(bus, zones, enrichment, podcast_service, audiobook_service), name="events"))
+            tasks.append(asyncio.create_task(_dispatch_events(bus, zones, enrichment, podcast_service, audiobook_service, scrobbler), name="events"))
             tasks.append(asyncio.create_task(podcast_service.track_loop(), name="podcast-positions"))
             tasks.append(asyncio.create_task(audiobook_service.track_loop(), name="audiobook-places"))
             tasks.append(asyncio.create_task(phone_clock.run(bus), name="phone-clock"))
+            tasks.append(asyncio.create_task(scrobbler.track_loop(), name="listening-along"))
+            tasks.append(asyncio.create_task(scrobbler.send_loop(), name="listenbrainz"))
         if settings.background_enabled:
             tasks.append(asyncio.create_task(enrichment.run_worker(), name="enrichment"))
             tasks.append(asyncio.create_task(enrichment.backfill_artist_photos(), name="artist-photos"))
@@ -200,7 +211,7 @@ def create_app(
     async def _lms_error(_: Request, exc: LMSError):
         return JSONResponse(status_code=502, content={"detail": str(exc)})
 
-    for module in (health, players, autoplay, lms, library, labels, later, search, suggest, genres, editorial, home, covers, me, mixes, phone, offline, radio, podcasts, audiobooks, saved_concerts, concert_settings, server_settings, library_cleanup, playlists, voice):
+    for module in (health, players, autoplay, lms, library, labels, later, search, suggest, genres, editorial, home, covers, me, mixes, phone, offline, radio, podcasts, audiobooks, saved_concerts, concert_settings, server_settings, listenbrainz, library_cleanup, playlists, voice):
         app.include_router(module.router)
 
     mount_frontend(app, settings.frontend_dir)
