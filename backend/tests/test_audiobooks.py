@@ -332,6 +332,13 @@ def test_listenbrainz_statistics_leave_books_out(app_client, monkeypatch):
     assert [(a["name"], a["listen_count"]) for a in data["artists"]] == [("Alan Bangs", 1), ("Low", 1)]
     assert data["total_artists"] == 2 and data["activity"]["total"] == 2
 
+    # a new week has begun, but ListenBrainz has only the lists of the last one
+    async def old(self, path, **params):
+        return await get(self, path, **params) | {"to_ts": int((midnight - timedelta(days=8)).timestamp())}
+    monkeypatch.setattr(UserStatsService, "_get", old)
+    data = app_client.get("/api/me/stats?range=this_week").json()
+    assert data["artists"] == data["albums"] == data["tracks"] == [] and data["total_artists"] is None
+
 
 def test_audiobooks_of_other_apps_are_recognised_by_their_reader():
     assert is_named([], "Marc-Uwe Kling, gelesen von Marc-Uwe Kling", "Die Känguru-Chroniken")

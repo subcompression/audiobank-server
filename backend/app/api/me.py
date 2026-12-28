@@ -15,7 +15,15 @@ from app.providers.base import ProviderError, RateLimitedError
 from app.providers.matching import normalize
 from app.services import listening
 from app.services.audiobooks import is_named
-from app.services.user_stats import GENRE_ARTISTS, RANGES, TOP_N, TOP_TRACKS, UserNotFoundError, without
+from app.services.user_stats import (
+    GENRE_ARTISTS,
+    RANGES,
+    TOP_N,
+    TOP_TRACKS,
+    UserNotFoundError,
+    current,
+    without,
+)
 
 router = APIRouter(tags=["me"])
 log = logging.getLogger(__name__)
@@ -38,6 +46,7 @@ async def my_stats(request: Request, range: str = Query("this_month", pattern="^
         unit = listening.UNITS[range]
         counts = listening.listenbrainz_counts(data["activity"], unit)
         period = listening.period(range, now, first_year=listening.first_year(counts))
+        data = current(data, period.start)
         books = await request.app.state.audiobooks.names()
         try:
             # nothing to correct while ListenBrainz has no statistics for the range

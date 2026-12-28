@@ -113,6 +113,12 @@ def without(data: dict, listens: list[Listen], is_book: Callable[[str | None, st
     }, buckets
 
 
+def current(data: dict, start: datetime | None) -> dict:
+    """The overview without lists that ListenBrainz still has from the week, month or year before."""
+    old = [k for k, to in data["counted_to"].items() if start and to and to <= start.timestamp()]
+    return {**data, **{k: [] for k in old}, **({"total_artists": None} if "artists" in old else {})}
+
+
 def _rank_entries(rows: list[dict]) -> list[tuple[dict, tuple[int, int]]]:
     return [(row, (int(row.get("listen_count") or 0), rank)) for rank, row in enumerate(rows, start=1)]
 
@@ -209,6 +215,8 @@ class UserStatsService:
                 for t in (tracks or {}).get("recordings", [])
             ], ("artist", "title", "album"), lambda t: t["release_mbid"]),
             "total_artists": (artists or {}).get("total_artist_count"),
+            # up to when each list was counted: on the first days of a week or month it may still be the one before
+            "counted_to": {k: (v or {}).get("to_ts") for k, v in (("artists", artists), ("albums", albums), ("tracks", tracks))},
             "last_updated": (act or artists or albums or {}).get("last_updated"),
         }
         self._cache[range_] = (time.monotonic(), data)
