@@ -37,7 +37,7 @@ class Control:
         return by if self.change > 0 else -by
 
 
-_FILLER = re.compile(r"\b(?:bitte|mal|jetzt|doch|einfach|sofort|okay|ok|hey|jarvis|überall|(?:in )?allen? räumen?)\b")
+_FILLER = re.compile(r"\b(?:bitte|mal|jetzt|doch|einfach|sofort|endlich|blöde|doofe|nervige|laute|ganze|kannst du|könntest du|okay|ok|hey|jarvis|überall|(?:in )?allen? räumen?)\b")
 _SONG = r"(?:lied|titel|song|stück|track)"
 _IT = r"(?:(?:(?:die|den|das|der) )?(?:musik|wiedergabe|ton|radio|playlist|podcast|hörbuch|lied|song|album)|es|das|alles)"
 _MAKE = r"(?:mache?|schalte?|drehe?|stelle?|setze?)"
@@ -54,16 +54,20 @@ _ACTIONS: list[tuple[Action, list[re.Pattern]]] = [
     ("pause", _rules(
         rf"(?:{_IT} )?(?:stopp?|stoppen|anhalten|pausieren|pause|ausschalten|ausmachen|abschalten|beenden)",
         rf"{_IT} (?:aus|ab)",
-        rf"(?:stopp?e?|stoppen|pausiere?|beende|unterbriche?) {_IT}",
+        rf"(?:stopp?e?|stoppen|pausiere?|beende?|unterbrich) {_IT}",
         rf"{_MAKE} {_IT} {_STOP}", rf"{_MAKE} {_IT} ab", r"mache? (?:eine )?(?:kurze )?pause", r"mache? stopp?",
-        rf"halte? (?:{_IT} )?an", rf"höre? auf(?: (?:mit )?{_IT}| zu spielen| musik zu spielen)?",
+        rf"halte? (?:{_IT} )?an", rf"stopp {_IT} {_STOP}", rf"höre? auf(?: (?:mit )?{_IT}| zu spielen| musik zu spielen)?",
         r"(?:gib )?ruhe", r"sei (?:still|leise|ruhig)", r"stille", r"(?:genug|schluss)(?: (?:mit (?:der )?)?musik)?",
         r"(?:spiele? )?(?:nichts|keine musik|nicht) (?:mehr|weiter)", r"keine musik",
         r"ich (?:möchte|will) (?:nichts|keine musik)(?: mehr)? hören")),
     ("resume", _rules(
         r"weiter", r"weiter ?(?:spielen|machen|hören)", rf"spiele? (?:{_IT} )?weiter", rf"mache? (?:{_IT} )?weiter", rf"{_IT} weiter",
         rf"(?:{_MAKE} )?{_IT} (?:wieder )?(?:an|ein)", rf"setze? {_IT} fort", rf"(?:{_IT} )?fortsetzen",
-        r"spiele? wieder", rf"{_IT} wieder (?:anmachen|anschalten|einschalten)")),
+        r"spiele? wieder", rf"spiele? (?:{_IT} )?(?:wieder )?ab", r"(?:mach|spiel) (?:da|dort) weiter(?: wo [\w ]{1,40})?",
+        # "Spiel das ab, was in der Küche läuft"
+        r"spiele? (?:(?:das|die musik) )?(?:ab )?(?:was|die) (?:da |dort |gerade |eben |zuletzt |vorhin )*"
+        r"(?:läuft|lief|spielt|gespielt hat|gelaufen ist|an ?(?:war|ist)|war|pausiert ist|angehalten (?:ist|wurde))(?: (?:ab|weiter))?",
+        rf"{_IT} wieder (?:anmachen|anschalten|einschalten)")),
     ("next", _rules(
         rf"(?:(?:spiele?|mache?) )?(?:(?:das|den|die|zum|ein) )?nächste[rsnm]? {_SONG}(?: (?:an|spielen))?", r"nächste[rs]",
         rf"überspringe?n?(?: (?:(?:das|dieses|den|diesen) )?{_SONG})?", rf"(?:(?:das|dieses|den|diesen) )?{_SONG} überspringen",
@@ -113,6 +117,7 @@ def _command(text: str) -> Control | None:
 
 def read(text: str, is_room: Callable[[str], bool]) -> Control | None:
     """The command in a sentence, None when it is something else (a wish)."""
+    text = voice.plain_verb(text)
     for room, rest in _with_room(text):
         if is_room(room) and (found := _command(rest)):
             found.room = room
@@ -132,4 +137,4 @@ def _with_room(text: str) -> Iterable[tuple[str, str]]:
 
 def nearly(text: str) -> bool:
     """Sounds like a command the rules do not know."""
-    return bool(_NEARLY.search(_plain(text)))
+    return bool(_NEARLY.search(_plain(voice.plain_verb(text))))

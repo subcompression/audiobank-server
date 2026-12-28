@@ -3,7 +3,8 @@ from __future__ import annotations
 import pytest
 
 from app.lms.client import LMSClient
-from app.services import controls
+from app.lms.models import Player
+from app.services import controls, voice
 from tests.conftest import KITCHEN, PLAYER
 
 ROOMS = {"küche", "wohnzimmer", "bad", "badezimmer", "büro"}
@@ -20,9 +21,15 @@ def _read(text):
                "Hör auf zu spielen", "Höre bitte auf", "Ruhe", "Ruhe!", "Sei still", "Sei bitte leise", "Musik stoppen", "Stop die Musik",
                "Stoppe die Musik", "Musikstoppen.", "Musikaus", "Stopp, bitte.", "MUSIK STOPP", "Pausiere die Musik", "Beende die Musik",
                "Spiel nicht weiter", "Keine Musik mehr", "Ich möchte nichts mehr hören", "Wiedergabe stoppen", "Mach das Radio aus",
-               "Mach alles aus", "Stopp überall"]),
+               "Mach alles aus", "Stopp überall",
+               "Macht die Musik aus.",  # heard on 2026-12-28 instead of "Mach"
+               "Machst die Musik aus", "Machen die Musik aus", "Stellt die Musik ab", "Schaltet die Musik aus", "Hält die Musik an",
+               "Haltet die Musik an", "Stoppt die Musik", "Stoppen", "Hört auf", "Pausiert die Musik", "Beendet die Musik",
+               "Kannst du bitte die Musik ausmachen", "Mach endlich die blöde Musik aus"]),
     ("resume", ["Weiter", "Weiter.", "Spiel weiter", "Spiel bitte weiter", "Mach weiter", "Musik wieder an", "Mach die Musik wieder an",
-                "Mach Musik an", "Weiterspielen", "Spiel die Musik weiter", "Setz die Musik fort", "Fortsetzen"]),
+                "Mach Musik an", "Weiterspielen", "Spiel die Musik weiter", "Setz die Musik fort", "Fortsetzen", "Spielt weiter",
+                "Spiel ab", "Spiel das ab, was da läuft", "Spiel das, was gerade lief", "Spiel ab, was an war", "Mach da weiter",
+                "Mach da weiter, wo du aufgehört hast", "Macht die Musik wieder an"]),
     ("next", ["Nächstes Lied", "Nächster Titel", "Spiel das nächste Lied", "Überspringen", "Überspring das Lied", "Lied überspringen",
               "Ein Lied weiter", "nächsteslied"]),
     ("previous", ["Vorheriges Lied", "Letztes Lied", "Spiel das vorherige Lied", "Ein Lied zurück", "Zurück"]),
@@ -54,7 +61,9 @@ def test_a_level(text, volume):
     ("Mach die Musik in der Küche aus", "pause", "Küche"), ("Mach im Bad die Musik aus", "pause", "Bad"), ("Stopp im Wohnzimmer.", "pause", "Wohnzimmer"),
     ("Mach die Musik aus in der Küche", "pause", "Küche"), ("Küche leiser", "change", "Küche"), ("Mach die Küche leiser", "change", "Küche"),
     ("Musik aus, Küche", "pause", "Küche"), ("Weiter in der Küche", "resume", "Küche"), ("In der Küche auf 20 Prozent", "volume", "Küche"),
-    ("Mach es im Büro etwas lauter", "change", "Büro"),
+    ("Mach es im Büro etwas lauter", "change", "Büro"), ("Macht die Musik in der Küche aus.", "pause", "Küche"),
+    ("Spiel das, was in der Küche läuft ab.", "resume", "Küche"), ("Spiel das ab, was in der Küche lief", "resume", "Küche"),
+    ("Spiel in der Küche weiter.", "resume", "Küche"), ("Macht die Küche leiser", "change", "Küche"),
 ])
 def test_with_a_room(text, action, room):
     found = _read(text)
@@ -66,6 +75,7 @@ def test_with_a_room(text, action, room):
     "Mach Musik aus den 80ern an", "Spiel was Ruhiges", "Spiel Ruhe vor dem Sturm", "Spiel Don't Stop von Fleetwood Mac", "Spiel Lauter Leben",
     "Spiel das letzte Album von Low", "Spiel The Next Day", "Musik aus den Sechzigern", "Spiel was wie Nick Drake in der Küche auf 20 Prozent",
     "Mach was Ruhiges an", "Leg Musik auf", "Schalte das Licht aus", "Mach das Licht leiser an", "Küche", "Spiel Nichts von mir",
+    "Spielt was wie Slint", "Macht was Ruhiges an", "Mach klassische Musik an", "Spiel was Neues ab", "Spiel The Halt", "Machine Head", "Das war besser.",
     "Spiel mir das Lied vom Tod", "Ich möchte Zurück hören", "Spiel das Album Pause",
 ])
 def test_wishes_and_other_things_are_no_commands(text):
@@ -145,7 +155,7 @@ def test_stop_stops_everything_and_weiter_goes_on_there(house, tell):
     house.groups = [[KITCHEN, BATH]]
     house.mode.update({PLAYER: "play", KITCHEN: "play", BATH: "play"})
     out = tell("Mach die Musik aus.")
-    assert out["ok"] and out["say"] == "Pause in der Küche und im Badezimmer und im Wohnzimmer."
+    assert out["ok"] and out["say"] == "Pause in der Küche, im Badezimmer und im Wohnzimmer."
     assert set(house.mode.values()) == {"pause", "stop"} and [d[0] for d in house.done] == ["pause", "pause"]
     assert tell("Stopp")["reason"] == "nothing_plays"
     assert tell("Weiter")["ok"] and [house.mode[i] for i in (PLAYER, KITCHEN, BATH, PHONE)] == ["play"] * 3 + ["stop"]
@@ -232,3 +242,32 @@ def test_needs_the_key_and_says_when_lyrion_is_silent(client, fake_lms, tell):
     assert client.post("/api/voice/control", json={"command": "Stopp"}).status_code == 401
     fake_lms.down = True
     assert tell("Stopp")["reason"] == "lyrion"
+
+
+def test_goes_on_in_a_named_room(house, tell):
+    house.mode.update({KITCHEN: "play"})
+    assert tell("Spiel das, was in der Küche läuft ab.", "wish")["say"] == "In der Küche läuft die Musik schon."
+    house.mode.update({KITCHEN: "pause"})
+    assert tell("Spiel das, was in der Küche läuft ab.", "wish")["say"] == "Es geht weiter in der Küche."
+
+
+def test_device_names_are_not_spoken(house, tell):
+    house.names.update({KITCHEN: "Küche AB12", BATH: "Badezimmer AB12"})
+    house.groups = [[KITCHEN, BATH, PLAYER]]
+    house.mode.update({PLAYER: "play", KITCHEN: "play", BATH: "play"})
+    assert tell("Macht die Musik aus.")["say"] == "Pause in der Küche, im Badezimmer und im Wohnzimmer."
+    house.names[BATH] = "Küche CD34"  # two in one room: now it matters which
+    assert tell("Weiter")["say"] == "Es geht weiter in der Küche AB12, in der Küche CD34 und im Wohnzimmer."
+
+
+@pytest.mark.parametrize("names, spoken", [
+    (["Küche AB12", "Bad"], ["Küche", "Bad"]), (["Küche AB12", "Küche"], ["Küche AB12", "Küche"]), (["Zimmer 2"], ["Zimmer 2"]),
+    (["Wohnzimmer (Streamer)"], ["Wohnzimmer"]), (["AB12"], ["AB12"]), (["Büro SqueezeLite"], ["Büro"]),
+])
+def test_spoken_names(names, spoken):
+    players = [Player(playerid=n, name=n, modelname="SqueezeLite") for n in names]
+    assert list(voice.spoken_names(players).values()) == spoken
+
+
+def test_a_list_has_one_und():
+    assert voice.listed(["a"]) == "a" and voice.listed(["a", "b", "b"]) == "a und b" and voice.listed(["a", "b", "c"]) == "a, b und c"

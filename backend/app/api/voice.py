@@ -201,7 +201,7 @@ async def voice_wish(body: VoiceWishBody, request: Request, lms: LMS, zones: Zon
         return done
     if request.app.state.wish_reader is None:
         return _no("wishes_off", "Freie Musikwünsche sind in audiobank nicht eingeschaltet.")
-    wish, volume = voice.split_volume(body.wish)
+    wish, volume = voice.split_volume(voice.plain_verb(body.wish))
     room, room_volume = voice.split_volume(body.room or "")
     volume = next((v for v in (body.volume, room_volume, volume) if v is not None), None)
     if not room:
@@ -271,6 +271,7 @@ async def _prepare(player: Player, volume: int | None, lms: LMSClient, zones: Zo
                        room=player.name)
     names = await group_members(lms, player.playerid)
     names.setdefault(player.playerid, player.name)
+    spoken = voice.spoken_names(p for p in (await lms.server_status()).players if not zones.get(p.playerid).hidden)
     targets: dict[str, int] = {}  # rooms grouped with this one play the same: the volume is meant for all
     stays = ""
     if target is not None:
@@ -279,9 +280,9 @@ async def _prepare(player: Player, volume: int | None, lms: LMSClient, zones: Zo
                 targets[member] = await zones.target_volume(member, volume=volume, delta=None)
             except VolumeLockedError as exc:
                 if not zones.get(member).hidden:
-                    stays += f" {voice.room_name(names[member])} bleibt fest auf {exc.fixed_volume} Prozent."
-    rooms = [player.name, *(n for m, n in names.items() if m != player.playerid and not zones.get(m).hidden)]
-    where = " und ".join(dict.fromkeys(voice.in_room(n) for n in rooms))
+                    stays += f" {spoken.get(member) or voice.room_name(names[member])} bleibt fest auf {exc.fixed_volume} Prozent."
+    rooms = [spoken.get(player.playerid, player.name), *(spoken.get(m, n) for m, n in names.items() if m != player.playerid and not zones.get(m).hidden)]
+    where = voice.listed(voice.in_room(n) for n in rooms)
     loud = "" if target is None else f" Lautstärke {target} Prozent.{stays}"
     if volume is not None and on_device:
         loud = " Die Lautstärke stellst du am Gerät selbst ein."
@@ -565,12 +566,8 @@ class Group:
     """Rooms that play the same; often just one."""
 
     ids: list[str]  # all of them, hidden ones too
-    rooms: list[Player]  # those to talk about
+    rooms: list[str]  # those to talk about: "in der Küche"
     plays: bool
-
-    @property
-    def where(self) -> str:
-        return " und ".join(dict.fromkeys(voice.in_room(p.name) for p in self.rooms))
 
     @property
     def phone(self) -> bool:
@@ -583,8 +580,10 @@ async def _groups(lms: LMSClient, zones: ZoneSettingsService) -> tuple[list[Play
     on = {p.playerid: p for p in status.players if p.connected}
     together = [[i for i in g.member_ids if i in on] for g in synced]
     together += [[i] for i in on if not any(i in g for g in together)]
-    groups = [Group(g, [on[i] for i in g if not zones.get(i).hidden], any(on[i].isplaying for i in g)) for g in together]
-    return [p for p in status.players if not zones.get(p.playerid).hidden], [g for g in groups if g.rooms]
+    visible = [p for p in status.players if not zones.get(p.playerid).hidden]
+    names = voice.spoken_names(visible)
+    groups = [Group(g, [voice.in_room(names[i]) for i in g if i in names], any(on[i].isplaying for i in g)) for g in together]
+    return visible, [g for g in groups if g.rooms]
 
 
 def _rooms_first(groups: list[Group]) -> list[Group]:
@@ -618,6 +617,7 @@ async def _carry_out(control: controls.Control, act: bool, request: Request, lms
 
 async def _controlled(control: controls.Control, act: bool, request: Request, lms: LMSClient, zones: ZoneSettingsService) -> VoiceAnswer:
     players, groups = await _groups(lms, zones)
+    names = voice.spoken_names(players)
     named: Player | None = None
     if control.room:
         found = voice.match_rooms(control.room, players)
@@ -627,12 +627,12 @@ async def _controlled(control: controls.Control, act: bool, request: Request, lm
             return _no("room_unsure", f"Welchen Raum meinst du: {' oder '.join(dict.fromkeys(p.name for p in found[:3]))}?")
         named = found[0]
         if not named.connected:
-            return _no("room_offline", f"{voice.room_name(named.name)} ist gerade nicht erreichbar.", room=named.name)
+            return _no("room_offline", f"{names[named.playerid]} ist gerade nicht erreichbar.", room=named.name)
         groups = [g for g in groups if named.playerid in g.ids]
 
     action = control.action
     if action == "resume":
-        chosen = await _paused(groups, bool(named), request, lms)
+        chosen = await _paused(groups, voice.in_room(names[named.playerid]) if named else "", request, lms)
         if isinstance(chosen, VoiceAnswer):
             return chosen
     elif action in ("change", "volume") and named:
@@ -640,7 +640,7 @@ async def _controlled(control: controls.Control, act: bool, request: Request, lm
     else:
         chosen = _rooms_first([g for g in groups if g.plays])
         if not chosen:
-            where = voice.in_room(named.name) if named else ""
+            where = voice.in_room(names[named.playerid]) if named else ""
             return _no("nothing_plays", f"{where[0].upper()}{where[1:]} läuft gerade nichts." if named else "Gerade läuft nichts.")
         if len(chosen) > 1 and action != "pause":
             return _no("room_missing", "In welchem Raum?")
@@ -664,13 +664,13 @@ async def _controlled(control: controls.Control, act: bool, request: Request, lm
             request.app.state.voice_paused = (time.monotonic(), {i for g in chosen for i in g.ids})
         elif action == "resume":
             request.app.state.voice_paused = None
-    where = " und ".join(g.where for g in chosen)
+    where = voice.listed(room for g in chosen for room in g.rooms)
     say = {"pause": f"Pause {where}.", "resume": f"Es geht weiter {where}.", "next": f"Nächster Titel {where}.",
            "previous": f"Vorheriger Titel {where}."}[action]
     return VoiceAnswer(ok=True, say=say, action=action, player_ids=[i for g in chosen for i in g.ids])
 
 
-async def _paused(groups: list[Group], named: bool, request: Request, lms: LMSClient) -> list[Group] | VoiceAnswer:
+async def _paused(groups: list[Group], where: str, request: Request, lms: LMSClient) -> list[Group] | VoiceAnswer:
     """What "weiter" goes on with: what was stopped by voice last, else the only music that is paused."""
     modes = await asyncio.gather(*(lms.player_status(g.ids[0]) for g in groups), return_exceptions=True)
     paused = [g for g, s in zip(groups, modes, strict=True) if not isinstance(s, BaseException) and s.mode == "pause"]
@@ -678,11 +678,11 @@ async def _paused(groups: list[Group], named: bool, request: Request, lms: LMSCl
     if ids and time.monotonic() - since < PAUSED_FOR_S and (last := [g for g in paused if ids & set(g.ids)]):
         return last
     if any(g.plays for g in _rooms_first(groups)):  # never start another room, maybe a loud one, on top
-        return _no("nothing_paused", "Die Musik läuft schon.")
+        return _no("nothing_paused", f"{where[0].upper()}{where[1:]} läuft die Musik schon." if where else "Die Musik läuft schon.")
     paused = _rooms_first(paused)
     if not paused:
         return _no("nothing_paused", "Es ist nichts angehalten. Sag einfach, was du hören möchtest, zum Beispiel: Spiel was wie Nick Drake.")
-    if len(paused) > 1 and not named:
+    if len(paused) > 1 and not where:
         return _no("room_missing", "In welchem Raum soll es weitergehen?")
     return paused
 
@@ -690,7 +690,7 @@ async def _paused(groups: list[Group], named: bool, request: Request, lms: LMSCl
 async def _set_level(control: controls.Control, ids: list[str], players: list[Player], act: bool, lms: LMSClient,
                      zones: ZoneSettingsService) -> VoiceAnswer:
     """Each room from where it is, so the balance between grouped rooms stays."""
-    names = {p.playerid: voice.room_name(p.name) for p in players}
+    names = voice.spoken_names(players)
     targets: dict[str, int] = {}
     stays: list[str] = []
     for i in ids:

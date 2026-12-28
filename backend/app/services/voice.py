@@ -6,6 +6,7 @@ The text comes from a speech recognition, which writes English names the way the
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
@@ -165,6 +166,43 @@ def match_rooms(want: str, players: list[Player]) -> list[Player]:
     top = max(s for s, _ in scored)
     best = [p for s, p in scored if s == top]
     return [p for p in best if p.connected] or best[:1]
+
+
+_VERB = re.compile(  # "Macht", "Mache", "Machst", "Machen": one small sound, and a speech recognition writes any of them
+    r"^((?:(?:hey |okay )?jarvis[\s,]+)?(?:(?:bitte|kannst du|könntest du)\s+)?)"
+    r"(?:(mach|dreh|stell|spiel|leg|hör|stopp|pausier|setz|beend|überspring)(?:e|t|et|st|est|en)?|(schalt|halt)(?:e|et|est|en)?|(hält)(?:st)?|(stop))"
+    r"(?=[\s,.!?]|$)", re.IGNORECASE)
+
+
+def plain_verb(text: str) -> str:
+    """'Macht die Musik aus' -> 'Mach die Musik aus'; only the verb the sentence begins with"""
+    def stem(m: re.Match) -> str:
+        verb = (m[2] or m[3] or ("halt" if m[4] else "stopp")).lower()
+        return m[1] + verb.capitalize()
+    return _VERB.sub(stem, text.strip(), count=1)
+
+
+def listed(parts: Iterable[str]) -> str:
+    """'in der Küche, im Bad und im Wohnzimmer'"""
+    *first, last = dict.fromkeys(parts)
+    return f"{', '.join(first)} und {last}" if first else last
+
+
+def _without_model(player: Player) -> str:
+    """'Küche AB12' -> 'Küche': what follows the room and is a device, not a word"""
+    words = room_name(player.name).split()
+    models = {normalize(m) for m in (player.model, player.modelname) if m}
+    while len(words) > 1 and (normalize(words[-1]) in models or re.fullmatch(r"(?=.*\d)(?=.*[^\W\d]).+", words[-1])):
+        words.pop()
+    return " ".join(words)
+
+
+def spoken_names(players: Iterable[Player]) -> dict[str, str]:
+    """How to call each player: without its device name, unless two would be called the same then."""
+    players = list(players)
+    short = {p.playerid: _without_model(p) for p in players}
+    count = Counter(normalize(n) for n in short.values())
+    return {p.playerid: short[p.playerid] if count[normalize(short[p.playerid])] == 1 else room_name(p.name) for p in players}
 
 
 def in_room(name: str) -> str:

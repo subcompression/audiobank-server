@@ -124,17 +124,46 @@ audiobank_wish:
 
 ```yaml
 - id: audiobank_wunsch
-  alias: "audiobank: freier Musikwunsch"
-  description: Schickt den ganzen Satz an audiobank und spricht die Antwort.
+  alias: "audiobank: Musik"
+  description: Wünsche und Steuern (Stopp, weiter, leiser). Schickt den ganzen Satz an audiobank und spricht die Antwort.
   mode: parallel
   triggers:
+    # Alles in einem Auslöser: Passt ein Satz auf zwei, führt Home Assistant beide aus, „leiser“ also doppelt
     - trigger: conversation
       command:
-        - "(Spiel|Spiele) {wunsch}"
-        # „Mach“ und „Leg“ nur mit „was“, „etwas“ oder „Musik“, sonst fängt der Satz „Mach das Licht an“ ab
-        - "(Mach|Mache|Leg|Lege) [mir] [bitte] [mal] (was|etwas|irgendwas|Musik) {wunsch}"
-        - "(Mach|Mache|Leg|Lege) (im|in der|in dem) {ort} [bitte] [mal] (was|etwas|irgendwas|Musik) {wunsch}"
+        # Jeder Satz mit „Musik“ geht an audiobank, das entscheidet dort: aus, leiser oder ein Wunsch
+        - "(Mach|Mache|Macht|Machst|Machen|Dreh|Drehe|Dreht|Stell|Stelle|Stellt|Schalt|Schalte|Schaltet|Halt|Halte|Haltet|Hält|Stopp|Stop|Stoppe|Stoppt|Stoppen|Pausier|Pausiere|Pausiert|Beende|Beendet|Leg|Lege|Legt|Kannst du|Könntest du) Musik {rest}"
+        - "(Mach|Mache|Macht|Machst|Machen|Dreh|Drehe|Dreht|Stell|Stelle|Stellt|Schalt|Schalte|Schaltet|Halt|Halte|Haltet|Hält|Stopp|Stop|Stoppe|Stoppt|Stoppen|Pausier|Pausiere|Pausiert|Beende|Beendet|Leg|Lege|Legt|Kannst du|Könntest du) {davor} Musik {rest}"
+        - "(Mach|Mache|Macht|Machst|Machen|Dreh|Drehe|Dreht|Stell|Stelle|Stellt|Schalt|Schalte|Schaltet|Halt|Halte|Haltet|Hält|Stopp|Stop|Stoppe|Stoppt|Stoppen|Pausier|Pausiere|Pausiert|Beende|Beendet|Leg|Lege|Legt|Kannst du|Könntest du) Musik"
+        - "(Mach|Mache|Macht|Machst|Machen|Dreh|Drehe|Dreht|Stell|Stelle|Stellt|Schalt|Schalte|Schaltet|Halt|Halte|Haltet|Hält|Stopp|Stop|Stoppe|Stoppt|Stoppen|Pausier|Pausiere|Pausiert|Beende|Beendet|Leg|Lege|Legt|Kannst du|Könntest du) {davor} Musik"
+        - "Musik {rest}"
+        - "(Setz|Setze|Setzt) (die Musik|die Wiedergabe) {rest}"
+        # Wünsche, auch „Spiel weiter“ und „Spiel das ab, was in der Küche läuft“
+        - "(Spiel|Spiele|Spielt|Spielst) {wunsch}"
+        - "(Mach|Mache|Macht|Machst|Machen|Leg|Lege|Legt) [mir] [bitte] [mal] (was|etwas|irgendwas) {wunsch}"
+        - "(Mach|Mache|Macht|Machst|Machen|Leg|Lege|Legt) (im|in der|in dem) {ort} [bitte] [mal] (was|etwas|irgendwas) {wunsch}"
         - "Ich (möchte|will|würde gerne) {wunsch} hören"
+        # Steuern ohne das Wort „Musik“
+        - "(Musikstopp|Musikstoppen|Musikaus)"
+        - "(Stopp|Stop|Stoppen|Pause|Ruhe|Weiter|Leiser|Lauter) [bitte] [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)] [bitte]"
+        - "[noch] (etwas|ein bisschen|ein wenig|viel|deutlich) (leiser|lauter) [bitte] [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)]"
+        - "(Mach|Mache|Macht|Machst|Machen|Dreh|Drehe|Dreht|Stell|Stelle|Stellt) [bitte] [mal] [jetzt] [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)] [es] [bitte] [mal] [jetzt] [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)] [noch] [etwas|ein bisschen|ein wenig|viel|deutlich] (leiser|lauter) [bitte] [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)]"
+        - "(Mach|Mache|Macht|Machst|Machen|Dreh|Drehe|Dreht|Stell|Stelle|Stellt) es [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)] auf {prozent}"
+        - "(Schalt|Schalte|Schaltet|Mach|Mache|Macht|Stell|Stelle|Stellt) [bitte] [mal] [jetzt] [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)] (die Wiedergabe|das Radio) [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)] (aus|ab|an|[noch] [etwas|ein bisschen|ein wenig|viel|deutlich] (leiser|lauter))"
+        - "(Stopp|Stop|Stoppe|Stoppt|Stoppen|Pausier|Pausiere|Pausiert|Beende|Beendet) [bitte] [mal] [jetzt] (es|das Lied|die Wiedergabe) [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)] [bitte]"
+        - "(Mach|Mache|Macht) [bitte] [mal] [jetzt] [eine] [kurze] Pause [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)] [bitte]"
+        - "(Mach|Mache|Macht) [bitte] [mal] [jetzt] [da|dort] weiter [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)] [bitte]"
+        - "(Mach|Mache|Macht) da weiter wo {rest}"
+        - "(Hör|Höre|Hört) [bitte] [mal] [jetzt] auf [zu spielen] [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)] [bitte]"
+        - "Sei [bitte] [mal] [jetzt] (still|leise|ruhig)"
+        - "(Keine|Genug|Schluss mit der) Musik [mehr] [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)]"
+        - "[Das|Den|Zum] (nächstes|nächste|nächster|nächsten|vorheriges|vorherige|vorheriger|letztes) (Lied|Titel|Song|Stück) [bitte] [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)]"
+        - "(Überspringen|Überspring|Überspringe|Überspringt) [bitte] [das Lied|dieses Lied|den Titel|den Song] [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)]"
+        - "[Ein] (Lied|Titel) (überspringen|weiter|zurück) [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)]"
+        - "[Die Musik] [ist] [viel] zu (laut|leise) [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)]"
+        - "Nicht so (laut|leise)"
+        - "(Mach|Mache|Macht|Stell|Stelle|Stellt|Dreh|Drehe|Dreht|Setz|Setze|Setzt) [bitte] [mal] [jetzt] die Lautstärke [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)] auf {prozent}"
+        - "Lautstärke [auf] {prozent}"
   conditions: []
   actions:
     # „Mach etwas Licht an“ ist kein Musikwunsch. Leiser, aus und weiter versteht audiobank selbst.
@@ -167,7 +196,7 @@ POST /api/voice/control
 | Satz | Wirkung |
 |---|---|
 | „Stopp“, „Musik aus“, „Pause“, „Hör auf“, „Ruhe“ | hält alles an, was in den Räumen läuft; die Stelle bleibt. Ein Handy nur, wenn sonst nichts läuft |
-| „Weiter“, „Spiel weiter“, „Musik wieder an“ | setzt fort, was zuletzt per Sprache angehalten wurde, sonst das einzige Angehaltene. Läuft schon Musik, passiert nichts |
+| „Weiter“, „Spiel weiter“, „Musik wieder an“, „Spiel ab, was in der Küche läuft“ | setzt fort, was zuletzt per Sprache angehalten wurde, sonst das einzige Angehaltene. Läuft schon Musik, passiert nichts |
 | „Nächstes Lied“, „Überspringen“, „Vorheriges Lied“ | dort, wo Musik läuft |
 | „Leiser“, „Etwas leiser“, „Viel leiser“ | jeder Raum der Gruppe von seinem Stand aus, höchstens 10, 5, 20 Punkte, nie unter 3 |
 | „Lauter“, „Etwas lauter“, „Viel lauter“ | höchstens 5, 2, 10 Punkte, nie über die Grenze der Zone |
@@ -178,61 +207,12 @@ POST /api/voice/control
 - Eine feste Lautstärke bleibt fest.
 - Dieser Weg startet nie neue Musik. `/api/voice/wish` versteht dieselben Befehle.
 
-`audiobank.yaml`, zusätzlich:
+In Home Assistant braucht es dafür nichts Eigenes: Die Automation `audiobank_wunsch` oben schickt auch diese Sätze an
+`/api/voice/wish`. Ein eigener Auslöser daneben wäre falsch: Passt ein Satz auf zwei Automationen, führt Home Assistant beide aus.
+Räume dort ergänzen wie bei `audiobank_raum`.
 
-```yaml
-audiobank_control:
-  url: "http://localhost:8000/api/voice/control"
-  method: post
-  content_type: "application/json"
-  timeout: 10
-  headers:
-    Authorization: !secret audiobank_key
-  payload: "{{ {'command': befehl} | tojson }}"
-```
-
-`automations.yaml`, zusätzlich. Räume hier ergänzen wie bei `audiobank_raum`:
-
-```yaml
-- id: audiobank_steuern
-  alias: "audiobank: Musik steuern"
-  description: Stopp, weiter, nächstes Lied, leiser. Nur Sätze, in denen es um Musik geht.
-  mode: parallel
-  triggers:
-    - trigger: conversation
-      command:
-        - "(Stopp|Stop|Pause|Ruhe|Weiter|Leiser|Lauter) [bitte] [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)] [bitte]"
-        - "[noch] [etwas|ein bisschen|ein wenig|viel|deutlich] (leiser|lauter) [bitte] [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)]"
-        - "(Musik|Wiedergabe) [bitte] [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)] (aus|an|wieder an|stopp|stop|stoppen|anhalten|pausieren|pause|weiter|fortsetzen|[noch] [etwas|ein bisschen|ein wenig|viel|deutlich] (leiser|lauter)) [bitte] [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)]"
-        - "(Musikstopp|Musikstoppen|Musikaus)"
-        - "(Mach|Mache|Schalt|Schalte|Dreh|Drehe|Stell|Stelle) [bitte] [mal] [jetzt] [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)] (die Musik|Musik|die Wiedergabe|das Radio) [bitte] [mal] [jetzt] [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)] (aus|ab|an|ein|wieder an|wieder ein|[noch] [etwas|ein bisschen|ein wenig|viel|deutlich] (leiser|lauter)) [bitte] [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)]"
-        - "(Mach|Mache|Dreh|Drehe|Stell|Stelle) [bitte] [mal] [jetzt] [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)] [es] [bitte] [mal] [jetzt] [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)] [noch] [etwas|ein bisschen|ein wenig|viel|deutlich] (leiser|lauter) [bitte] [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)]"
-        - "(Stopp|Stop|Stoppe|Stoppen|Pausier|Pausiere|Beende) [bitte] [mal] [jetzt] (die Musik|Musik|es|das Lied) [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)] [bitte]"
-        - "(Halt|Halte) [bitte] [mal] [jetzt] (die Musik|Musik|die Wiedergabe|das Radio) [bitte] [mal] [jetzt] [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)] an [bitte]"
-        - "(Mach|Mache) [bitte] [mal] [jetzt] [eine] [kurze] (Pause|weiter) [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)] [bitte]"
-        - "(Hör|Höre) [bitte] [mal] [jetzt] auf [zu spielen|mit der Musik] [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)] [bitte]"
-        - "Sei [bitte] [mal] [jetzt] (still|leise|ruhig)"
-        - "(Keine Musik|Genug Musik|Schluss mit der Musik|Schluss mit Musik) [mehr] [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)]"
-        - "[Das|Den|Zum] (nächstes|nächste|nächster|nächsten|vorheriges|vorherige|vorheriger|letztes) (Lied|Titel|Song|Stück) [bitte] [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)]"
-        - "(Überspringen|Überspring|Überspringe) [bitte] [das Lied|dieses Lied|den Titel|den Song] [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)]"
-        - "(Lied|Titel) (überspringen|weiter|zurück) [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)]"
-        - "Ein (Lied|Titel) (weiter|zurück) [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)]"
-        - "[Die Musik] [ist] [viel] zu (laut|leise) [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)]"
-        - "Nicht so (laut|leise)"
-        - "(Mach|Mache|Stell|Stelle|Dreh|Drehe|Setz|Setze) [bitte] [mal] [jetzt] (die Musik|die Lautstärke|Musik|es) [(im|in der|in dem|auf dem) (Wohnzimmer|Küche|Bad|Badezimmer|Handy)] auf {prozent}"
-        - "(Lautstärke|Musik) [auf] {prozent} (Prozent|%)"
-        - "Lautstärke {prozent}"
-  conditions: []
-  actions:
-    - action: rest_command.audiobank_control
-      data:
-        befehl: "{{ trigger.sentence }}"
-      response_variable: antwort
-      continue_on_error: true
-    - set_conversation_response: >-
-        {{ antwort.content.say if antwort is defined and antwort.status == 200
-           else 'audiobank ist gerade nicht erreichbar.' }}
-```
+Die Spracherkennung verwechselt „Mach“, „Macht“ und „Mache“; audiobank liest sie gleich. In den Antworten fehlt der Gerätename
+(„Küche“ statt „Küche AB12“), solange kein zweiter Raum so heißt.
 
 ## Zugangsschlüssel
 
