@@ -7,7 +7,7 @@ from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 APP_NAME = "audiobank"
-APP_VERSION = "0.1.1"
+APP_VERSION = "0.2.0"
 LICENSE = "AGPL-3.0-or-later"
 
 
