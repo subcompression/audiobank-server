@@ -504,6 +504,12 @@ public final class MainActivity extends Activity implements Hub.Listener {
             return true;
         }
 
+        /** The page is this phone's copy, because no server answered. */
+        @JavascriptInterface
+        public boolean stored() {
+            return fromShell;
+        }
+
         /** Podcast episodes on this phone; also tells the page that this app can keep them. */
         @JavascriptInterface
         public String episodes() {

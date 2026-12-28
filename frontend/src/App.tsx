@@ -114,7 +114,7 @@ export function App() {
 
 /** Pages that go on without a server, with what is kept on this device. */
 const KEPT: Partial<Record<Route["name"], Kept>> = {
-  home: "all", offline: "all", library: "albums", audiobooks: "books", audiobook: "books", podcasts: "episodes", podcast: "episodes",
+  home: "all", offline: "all", library: "albums", "album-lms": "albums", audiobooks: "books", audiobook: "books", podcasts: "episodes", podcast: "episodes",
 };
 function withoutServer(route: Route, phonePlaying: boolean) {
   if (route.name === "now") return phonePlaying ? <PhonePlayerView /> : <OfflineView only="all" />;

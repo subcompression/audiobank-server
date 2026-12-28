@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
 import { isGonePhone, isPhone, phoneWanted, usePhoneState } from "./phone";
+import { openedWithoutServer } from "./offline/start";
 import type { PlayerStatus, ZoneOverview } from "./types";
 
 // One app-wide state: the zone overview (zone switcher) and the status of the selected zone,
@@ -60,7 +61,23 @@ function useEventSource<T>(url: string | null, event: string, onData: (data: T) 
  *  one that is merely visible asks now and then, a hidden one not at all. */
 type Follow = "live" | "poll" | "off";
 const POLL_MS = 5000;
-const AWAY_MS = 6000;
+
+// Is the server there? A network that swallows everything (on the road without Tailscale) reports no error for
+// minutes, so when the streams are silent the page asks for a sign of life itself.
+const QUIET_MS = 5000;
+const ANSWER_MS = 4000;
+const AWAY_MS = 6000; // a short interruption does not change the page
+async function answers(): Promise<boolean> {
+  const ctrl = new AbortController();
+  const t = window.setTimeout(() => ctrl.abort(), ANSWER_MS);
+  try {
+    return (await fetch("/api/health/live", { signal: ctrl.signal, cache: "no-store" })).ok;
+  } catch {
+    return false;
+  } finally {
+    window.clearTimeout(t);
+  }
+}
 const followNow = (): Follow =>
   document.visibilityState !== "visible" ? "off" : document.hasFocus() ? "live" : "poll";
 
@@ -92,14 +109,8 @@ export function ZoneProvider({ children }: { children: ReactNode }) {
   const [zonesOk, setZonesOk] = useState(true);
   const [statusOk, setStatusOk] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [away, setAway] = useState(false);
-  useEffect(() => {
-    if (zonesOk) return setAway(false);
-    // a page opened without a server knows at once; one in use gives a short interruption time to pass
-    const t = window.setTimeout(() => setAway(true), overview ? AWAY_MS : 0);
-    return () => window.clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [zonesOk]);
+  const [away, setAway] = useState(openedWithoutServer);
+  const heard = useRef(0); // when the server last gave a sign of life
   const settled = useRef(false); // the chosen zone has been seen alive
 
   const setZoneId = useCallback((id: string) => {
@@ -112,7 +123,40 @@ export function ZoneProvider({ children }: { children: ReactNode }) {
   const phone = usePhoneState();
   const phoneOn = phone !== "off" && isPhone(zoneId);
   const attention = useFollow();
-  const follow = phoneOn ? "live" : attention;
+  // without a server no connection is kept: hanging ones would block the question whether it is back
+  const follow = away ? "off" : phoneOn ? "live" : attention;
+
+  useEffect(() => {
+    if (attention === "off") return;
+    let stop = false;
+    let timer = 0;
+    let silentSince = 0;
+    const look = async () => {
+      if (away || !zonesOk || Date.now() - heard.current > QUIET_MS) {
+        const asked = Date.now();
+        const ok = await answers();
+        if (stop) return;
+        if (ok) {
+          heard.current = Date.now();
+          silentSince = 0;
+          if (away) {
+            setZonesOk(true);
+            setStatusOk(true);
+            setAway(false);
+          }
+        } else {
+          silentSince ||= asked;
+          if (!heard.current || Date.now() - silentSince >= AWAY_MS) setAway(true);
+        }
+      }
+      timer = window.setTimeout(look, 2000);
+    };
+    void look();
+    return () => {
+      stop = true;
+      window.clearTimeout(timer);
+    };
+  }, [attention, away, zonesOk]);
 
   useEffect(() => {
     if (follow !== "poll") return;
@@ -143,6 +187,7 @@ export function ZoneProvider({ children }: { children: ReactNode }) {
   }, [follow, zoneId]);
 
   useEventSource<ZoneOverview>(follow === "live" ? "/api/players/events" : null, "zones", (data) => {
+    heard.current = Date.now();
     setOverview(data);
     setError(null);
   }, setZonesOk);
@@ -169,6 +214,7 @@ export function ZoneProvider({ children }: { children: ReactNode }) {
     zoneId && follow === "live" ? `/api/players/${encodeURIComponent(zoneId)}/events` : null,
     "status",
     (data) => {
+      heard.current = Date.now();
       setStatus(data);
       setReceivedAt(Date.now());
     },
@@ -177,7 +223,7 @@ export function ZoneProvider({ children }: { children: ReactNode }) {
 
   // a fallback fetch so the first paint does not wait for the stream
   useEffect(() => {
-    if (!zoneId) return;
+    if (!zoneId || away) return;
     let cancelled = false;
     api.status(zoneId).then(
       (s) => {
@@ -191,7 +237,7 @@ export function ZoneProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [zoneId]);
+  }, [zoneId, away]);
 
   const patchStatus = useCallback((patch: Partial<PlayerStatus>) => {
     setStatus((s) => (s ? { ...s, ...patch } : s));
@@ -199,7 +245,7 @@ export function ZoneProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<ZoneState>(
-    () => ({ overview, zoneId, setZoneId, status, receivedAt, connected: zonesOk && statusOk, away, error, patchStatus }),
+    () => ({ overview, zoneId, setZoneId, status, receivedAt, connected: zonesOk && statusOk && !away, away, error, patchStatus }),
     [overview, zoneId, setZoneId, status, receivedAt, zonesOk, statusOk, away, error, patchStatus],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

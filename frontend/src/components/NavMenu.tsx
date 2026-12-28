@@ -105,7 +105,7 @@ export function NavMenu({ route }: { route: Route["name"] }) {
   const [open, setOpen] = useState(false);
   const close = () => setOpen(false);
   const { away } = useZone();
-  const { data: tidal } = useAsync((s) => api.tidalMixes(s), [], "tidal-mixes");
+  const { data: tidal } = useAsync((s) => api.tidalMixes(s), [away], "tidal-mixes");
   const stream = tidal?.status === "ok";
 
   // close on navigation and on Escape

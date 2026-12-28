@@ -102,7 +102,7 @@ final class Server {
 
     static boolean isAudiobank(String base) {
         try {
-            return "ok".equals(new JSONObject(request("GET", base + "/api/health/live", null)).optString("status"));
+            return "ok".equals(new JSONObject(request("GET", base + "/api/health/live", null, CONNECT_MS)).optString("status"));
         } catch (Exception e) {
             return false;
         }
@@ -118,10 +118,14 @@ final class Server {
     }
 
     static String request(String method, String url, Object body) throws IOException {
+        return request(method, url, body, READ_MS);
+    }
+
+    private static String request(String method, String url, Object body, int readMs) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         try {
             c.setConnectTimeout(CONNECT_MS);
-            c.setReadTimeout(READ_MS);
+            c.setReadTimeout(readMs);
             c.setRequestMethod(method);
             if (body != null) {
                 c.setDoOutput(true);
