@@ -32,7 +32,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Podcast episodes kept on this phone: Android's download service fetches them, this class plays them
+ * Podcast episodes and audiobooks kept on this phone: Android's download service fetches them, this class plays them
  * without a server, and tells the server later where you stopped. Shown by assets/offline.html.
  * Everything runs on the main thread, except `describe`, which the page calls from its own.
  */
@@ -40,6 +40,7 @@ final class Episodes {
     private static final String TAG = "audiobank";
     private static final String LIST = "episodes";
     private static final int SAVE_EVERY_MS = 5000;
+    private static final long FIRST_BOOK = 1_000_000_000_000L; // audiobooks have numbers from here on, see audiobook_files.py
 
     private static Episodes instance;
 
@@ -131,6 +132,7 @@ final class Episodes {
             case "remove": remove(id); break;
             case "play": play(id, o.isNull("start") ? -1 : o.optInt("start", -1)); break;
             case "toggle": if (wanted) pause(); else resume(); break;
+            case "stop": stop(); break;
             case "seek": seek(o.getInt("seconds")); break;
             default: action(o.getString("cmd"));
         }
@@ -230,7 +232,7 @@ final class Episodes {
         DownloadManager.Request r = new DownloadManager.Request(
                 Uri.parse(base + "/api/podcasts/episodes/" + id + "/audio.mp3?relay=true"))
                 .setTitle(episode.optString("title"))
-                .setDescription("Podcast für unterwegs")
+                .setDescription(number >= FIRST_BOOK ? "Hörbuch für unterwegs" : "Podcast für unterwegs")
                 .setDestinationInExternalFilesDir(context, "episodes", id + ".audio");
         episode.put("download", downloads.enqueue(r));
         synchronized (this) {
@@ -302,7 +304,7 @@ final class Episodes {
         }
         JSONObject e = find(id);
         if (e == null || !ready(id)) {
-            fail("Die Folge ist noch nicht fertig geladen.");
+            fail("Das ist noch nicht fertig geladen.");
             return;
         }
         stop();
@@ -328,7 +330,7 @@ final class Episodes {
         player.setOnErrorListener((p, what, extra) -> {
             Log.w(TAG, "episode: " + what + "/" + extra);
             stop();
-            fail("Die Folge lässt sich nicht abspielen. Entferne sie und lade sie neu.");
+            fail("Das lässt sich nicht abspielen. Entferne es und lade es neu.");
             return true;
         });
         try {
@@ -337,7 +339,7 @@ final class Episodes {
         } catch (IOException | IllegalStateException x) {
             Log.w(TAG, "episode", x);
             stop();
-            fail("Die Folge lässt sich nicht abspielen. Entferne sie und lade sie neu.");
+            fail("Das lässt sich nicht abspielen. Entferne es und lade es neu.");
             return;
         }
         resume();

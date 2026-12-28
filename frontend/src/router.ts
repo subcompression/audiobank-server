@@ -29,6 +29,7 @@ export type Route =
   | { name: "label"; label: string }
   | { name: "genre"; tag: string }
   | { name: "offline" }
+  | { name: "phone" }
   | { name: "radio"; source: string | null; node: string | null; title: string; q: string }
   | { name: "audiobooks" }
   | { name: "audiobook"; id: string }
@@ -78,6 +79,8 @@ export function parse(hash: string): Route {
       return { name: "tidal", tab: params.get("tab") ?? "news" };
     case "search":
       return { name: "search", q: params.get("q") ?? "" };
+    case "phone":
+      return { name: "phone" };
     case "offline":
       return { name: "offline" };
     case "audiobooks":

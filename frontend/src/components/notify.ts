@@ -34,5 +34,7 @@ export function usePlayer(): (action: (zone: string) => Promise<unknown>, done?:
 
 /** "Erneut versuchen" when the whole server was away: start afresh once it answers. */
 export async function reconnect(): Promise<void> {
+  // the Android app may know another address that answers
+  (window as unknown as { AudiobankApp?: { connect?: () => void } }).AudiobankApp?.connect?.();
   if (await attempt(api.zones)) window.location.reload();
 }

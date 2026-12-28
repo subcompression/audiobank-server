@@ -27,6 +27,10 @@ wenn man die App aus der Übersicht wischt. Spielt auf dem Handy selbst gerade e
 
 ## Podcasts ohne Netz
 
+Ab Version 1.2 merkt sich die App die Oberfläche des Servers (`Shell`) und öffnet sie ohne Verbindung unter derselben Adresse.
+Dort zeigt sie, was auf dem Handy liegt: Hörbücher, Folgen und die Offline-Alben dieser Adresse. `offline.html` erscheint nur noch,
+wenn die Oberfläche noch nie geladen wurde.
+
 Ab Version 1.1: In jeder Folge eines Abos steht „Aufs Handy laden“. Androids Download-Dienst holt die Datei über den Server, auch
 wenn die App zu ist. Ohne Verbindung öffnet die App von selbst die Seite „Auf diesem Handy“ mit den gespeicherten Folgen, Kapiteln
 und „Vom Handy entfernen“. Bei Verbindung gleicht sie mit dem Server ab, wo du aufgehört hast; das Neuere zählt. Die Dateien
@@ -58,6 +62,7 @@ installiert werden, deshalb eine Kopie außerhalb des PCs aufbewahren.
 - `PlaybackService` – Sperrbildschirm, Tasten bei ausgeschaltetem Bildschirm, Musik auf dem Handy im Hintergrund
 - `Hub` – Verbindung zum Server (`/api/players/events`), sendet Lautstärke und Tastendrücke
 - `Episodes`, `Position` – Podcast-Folgen auf dem Handy: laden, abspielen, Hörstelle abgleichen; Oberfläche in `assets/offline.html`
+- `Shell` – die Oberfläche des Servers, gespeichert für die Zeit ohne Verbindung
 - `Zones`, `KeySteps` – was die Tasten regeln und wie schnell
 - `assets/page.js` – meldet der App, welcher Lautsprecher gewählt ist. Verlässt sich auf `linernotes.zone` und
   `linernotes.phone.id` im localStorage der Seite: werden sie im Frontend umbenannt, muss diese Datei mit.

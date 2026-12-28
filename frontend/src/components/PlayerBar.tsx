@@ -99,7 +99,7 @@ export function PlayerBar({ full, onOpenZones }: { full: boolean; onOpenZones: (
 }
 
 /** Elapsed time, a slider to drag or move with the arrow keys, total time. */
-function Position({ pos, length, onSeek }: { pos: number; length: number; onSeek?: (s: number) => void }) {
+export function Position({ pos, length, onSeek }: { pos: number; length: number; onSeek?: (s: number) => void }) {
   const [value, change] = useDrag(pos, (v) => onSeek?.(v), 250);
   return (
     <div className="mini-position">

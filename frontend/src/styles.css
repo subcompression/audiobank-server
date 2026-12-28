@@ -99,6 +99,8 @@ img { display: block; max-width: 100%; }
   position: fixed; left: 0; right: 0; bottom: calc(var(--mini-h) + var(--safe-b)); z-index: 24; /* over the page: nothing jumps */
 }
 .offline .link-btn { color: inherit; min-height: 44px; }
+.offline.calm { background: var(--bg-raised); color: var(--text-2); border-color: var(--line-strong); }
+.app:has(> .offline.calm) { padding-bottom: calc(var(--mini-h) + var(--safe-b) + 76px); }
 
 /* ------------------------------------------------------------ type */
 .h-display { margin: var(--s2) 0 var(--s2); text-wrap: balance; }
@@ -723,6 +725,7 @@ body, body * { font-size: var(--fs) !important; }
 .offline-mini { grid-template: none / auto minmax(0, 1fr) auto auto; height: calc(68px + var(--safe-b)); }
 .app.now .offline-mini { bottom: calc(var(--mini-h) + var(--safe-b)); height: 68px; padding-bottom: 0; }
 .app.offline-on:not(.now) { --mini-h: 68px; }
+.app.app.no-bar { --mini-h: 0px; }
 @media (min-width: 760px) {
   .app { --mini-h: 68px; }
   .mini { column-gap: var(--s5); grid-template: "now transport zone level" 68px / minmax(0, 1fr) auto minmax(0, 220px) auto; }

@@ -72,6 +72,8 @@ public final class MainActivity extends Activity implements Hub.Listener {
 
     private Hub hub;
     private Episodes episodes;
+    private Shell shell;
+    private volatile boolean fromShell; // the page comes from this phone, the server was not there
     private Button stored;
     private volatile boolean offlineOpen; // offline.html instead of the server's page
     private FrameLayout root;
@@ -96,6 +98,7 @@ public final class MainActivity extends Activity implements Hub.Listener {
         super.onCreate(state);
         hub = Hub.get(this);
         episodes = Episodes.get(this);
+        shell = new Shell(new java.io.File(getFilesDir(), "shell"));
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
         root = new FrameLayout(this);
         root.setBackgroundColor(getColor(R.color.back));
@@ -242,20 +245,42 @@ public final class MainActivity extends Activity implements Hub.Listener {
                     reachable = found != null;
                     if (reachable && !offlineByHand && !episodes.owns()) closeOffline();
                 } else if (found == null) {
-                    if (!loaded) unreachable();
+                    if (!loaded && !(loading && fromShell)) unreachable();
                 } else if (loading && found.equals(hub.base())) {
                     showProblem(false); // already on its way
+                } else if (loaded && hub.offlinePlaying && !episodes.owns()) {
+                    // the page plays an album from this phone: another address can wait
                 } else if (!loaded || !found.equals(hub.base())) {
-                    open(found);
+                    open(found, false);
                 }
             });
         });
     }
 
-    /** No server: the episodes on this phone, if there are any. */
+    /** No server: the page as it was last, else the episodes on this phone, if there are any. */
     private void unreachable() {
-        if (episodes.any()) openOffline(false);
+        if (shell.ready() && !fromShell) openShell();
+        else if (episodes.any()) openOffline(false);
         else showProblem(true);
+    }
+
+    /** The page keeps settings and albums per address: the one used last has them. It finds back to the server by itself. */
+    private void openShell() {
+        List<String> all = Server.addresses(this);
+        String last = Server.prefs(this).getString("page_address", null);
+        open(all.contains(last) ? last : all.get(0), true);
+    }
+
+    /** What the server shows now is kept for later. */
+    private void keepShell() {
+        String base = hub.base();
+        background.execute(() -> {
+            try {
+                shell.refresh(path -> Shell.http(base + path));
+            } catch (IOException e) {
+                Log.i(TAG, "page not kept: " + e); // next time
+            }
+        });
     }
 
     private void openOffline(boolean byHand) {
@@ -277,7 +302,7 @@ public final class MainActivity extends Activity implements Hub.Listener {
             return;
         }
         offlineOpen = false;
-        open(hub.base());
+        open(hub.base(), false);
     }
 
     /** The page's own player is gone with it; an episode plays on. */
@@ -285,8 +310,9 @@ public final class MainActivity extends Activity implements Hub.Listener {
         if (!episodes.owns()) hub.setOffline(false, "", "", "");
     }
 
-    private void open(String address) {
+    private void open(String address, boolean stored) {
         hub.setBase(address);
+        fromShell = stored;
         failed = false;
         loaded = false;
         loading = true;
@@ -370,7 +396,8 @@ public final class MainActivity extends Activity implements Hub.Listener {
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
             String url = r.getUrl().toString();
-            if (!offlineOpen || !url.startsWith(COVERS)) return null;
+            if (fromShell && !offlineOpen && ours(r.getUrl())) return stored(r.getUrl().getPath());
+            if (!url.startsWith(COVERS)) return null;
             String id = url.substring(COVERS.length());
             try {
                 if (id.matches("\\d+")) return new WebResourceResponse("image/*", null, new java.io.FileInputStream(episodes.cover(id)));
@@ -378,6 +405,13 @@ public final class MainActivity extends Activity implements Hub.Listener {
                 Log.i(TAG, "no cover " + id);
             }
             return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", null, new java.io.ByteArrayInputStream(new byte[0]));
+        }
+
+        /** Null: ask the server. It may be back. */
+        private WebResourceResponse stored(String path) {
+            if (path == null || path.startsWith("/api/")) return null;
+            byte[] data = shell.read(path);
+            return data == null ? null : new WebResourceResponse(Shell.type(path), "utf-8", new java.io.ByteArrayInputStream(data));
         }
 
         @Override
@@ -405,6 +439,7 @@ public final class MainActivity extends Activity implements Hub.Listener {
             loading = false;
             loaded = true;
             showProblem(false);
+            if (!fromShell) keepShell();
         }
 
         @Override
@@ -422,7 +457,9 @@ public final class MainActivity extends Activity implements Hub.Listener {
             failed = true;
             loading = false;
             loaded = false;
+            boolean storedFailed = fromShell;
             unreachable();
+            if (storedFailed) fromShell = false; // try it again another time
         }
 
         @Override
@@ -459,6 +496,12 @@ public final class MainActivity extends Activity implements Hub.Listener {
         @JavascriptInterface
         public void carried() {
             main.post(() -> Server.prefs(MainActivity.this).edit().putString("page_address", hub.base()).apply());
+        }
+
+        /** This version leaves showing what plays from this phone to the page (offline.html is for the time before it has one). */
+        @JavascriptInterface
+        public boolean inPage() {
+            return true;
         }
 
         /** Podcast episodes on this phone; also tells the page that this app can keep them. */
@@ -580,7 +623,7 @@ public final class MainActivity extends Activity implements Hub.Listener {
         change.setAllCaps(false);
         change.setOnClickListener(v -> askServer());
         stored = new Button(this);
-        stored.setText("Gespeicherte Folgen");
+        stored.setText("Auf diesem Handy");
         stored.setAllCaps(false);
         stored.setOnClickListener(v -> openOffline(true));
         box.addView(title);

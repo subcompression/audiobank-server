@@ -1,5 +1,5 @@
 import { formatBytes } from "../offline/store";
-import { openPhoneEpisodes, phoneCanKeep, playOnPhone, removeFromPhone, usePhoneEpisodes, type PhoneEpisode } from "../phoneEpisodes";
+import { openPhoneEpisodes, phoneCanKeep, phoneInPage, playOnPhone, removeFromPhone, usePhoneEpisodes, type PhoneEpisode } from "../phoneEpisodes";
 import { Play } from "./icons";
 import { Toast, useToast } from "./Toast";
 
@@ -50,7 +50,7 @@ export function OnThisPhone({ only, open }: { only: (e: PhoneEpisode) => boolean
   return (
     <section>
       <h2 className="h-section">Auf diesem Handy <span className="count">{kept.length} · {formatBytes(kept.reduce((n, e) => n + e.bytes, 0))}</span></h2>
-      <button className="btn" onClick={openPhoneEpisodes}>{open}</button>
+      {phoneInPage ? <a className="btn" href="#/offline">{open}</a> : <button className="btn" onClick={openPhoneEpisodes}>{open}</button>}
     </section>
   );
 }

@@ -16,6 +16,8 @@ interface ZoneState {
   /** client clock (ms) when `status` arrived – for interpolating the play position */
   receivedAt: number;
   connected: boolean;
+  /** no server for a while: the pages show what is kept on this device */
+  away: boolean;
   error: string | null;
   /** apply an optimistic change until the next server push */
   patchStatus: (patch: Partial<PlayerStatus>) => void;
@@ -58,6 +60,7 @@ function useEventSource<T>(url: string | null, event: string, onData: (data: T) 
  *  one that is merely visible asks now and then, a hidden one not at all. */
 type Follow = "live" | "poll" | "off";
 const POLL_MS = 5000;
+const AWAY_MS = 6000;
 const followNow = (): Follow =>
   document.visibilityState !== "visible" ? "off" : document.hasFocus() ? "live" : "poll";
 
@@ -89,6 +92,14 @@ export function ZoneProvider({ children }: { children: ReactNode }) {
   const [zonesOk, setZonesOk] = useState(true);
   const [statusOk, setStatusOk] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [away, setAway] = useState(false);
+  useEffect(() => {
+    if (zonesOk) return setAway(false);
+    // a page opened without a server knows at once; one in use gives a short interruption time to pass
+    const t = window.setTimeout(() => setAway(true), overview ? AWAY_MS : 0);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [zonesOk]);
   const settled = useRef(false); // the chosen zone has been seen alive
 
   const setZoneId = useCallback((id: string) => {
@@ -188,8 +199,8 @@ export function ZoneProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<ZoneState>(
-    () => ({ overview, zoneId, setZoneId, status, receivedAt, connected: zonesOk && statusOk, error, patchStatus }),
-    [overview, zoneId, setZoneId, status, receivedAt, zonesOk, statusOk, error, patchStatus],
+    () => ({ overview, zoneId, setZoneId, status, receivedAt, connected: zonesOk && statusOk, away, error, patchStatus }),
+    [overview, zoneId, setZoneId, status, receivedAt, zonesOk, statusOk, away, error, patchStatus],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

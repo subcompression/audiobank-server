@@ -6,10 +6,10 @@ import { ActionMenuProvider } from "./components/ActionMenu";
 import { PlaylistPickerProvider } from "./components/PlaylistPicker";
 import { PlaylistView, PlaylistsView } from "./views/Playlists";
 import { NavMenu } from "./components/NavMenu";
-import { OfflinePlayerBar } from "./components/OfflinePlayerBar";
+import { OfflinePlayerBar, PhonePlayerBar } from "./components/OfflinePlayerBar";
 import { useOfflinePlayer } from "./offline/player";
-import { useOffline } from "./offline/store";
-import { OfflineView } from "./views/Offline";
+import { usePhonePlayer } from "./phoneEpisodes";
+import { OfflineView, PhonePlayerView, type Kept } from "./views/Offline";
 import { PhoneSession } from "./components/PhoneSession";
 import { ZoneSheet } from "./components/ZoneSheet";
 import { closeOnTapOutside, href, useRoute, type Route } from "./router";
@@ -67,14 +67,16 @@ export function App() {
   const [zonesOpen, setZonesOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   useEffect(() => setSearchOpen(false), [route.name]);
-  const { connected } = useZone();
-  const offlinePlaying =!!useOfflinePlayer().album;
-  const savedAlbums = useOffline().albums.size;
+  const { connected, away } = useZone();
+  const albumPlaying = !!useOfflinePlayer().album;
+  const phonePlaying = !!usePhonePlayer();
+  const offlinePlaying = albumPlaying || phonePlaying;
+  const local = away ? withoutServer(route, phonePlaying) : null;
 
   return (
     <PlaylistPickerProvider>
     <ActionMenuProvider>
-    <div className={`app${route.name === "now" ? " now" : ""}${offlinePlaying ? " offline-on" : ""}`}>
+    <div className={`app${route.name === "now" && !local ? " now" : ""}${offlinePlaying ? " offline-on" : local ? " no-bar" : ""}`}>
       <header className="topbar">
         <NavMenu route={route.name} />
         <a href="#/home" className="brand" aria-label="audiobank – Start">audiobank</a>
@@ -83,7 +85,7 @@ export function App() {
         ) : (
           <>
             <div className="spacer" />
-            {route.name !== "search" && (
+            {route.name !== "search" && !away && (
               <button type="button" className="topbar-search" aria-label="Suche öffnen" title="Suchen"
                 onClick={() => setSearchOpen(true)}><Search /></button>
             )}
@@ -91,23 +93,34 @@ export function App() {
         )}
       </header>
       {!connected && (
-        <div className="offline">
-          Audiobank ist nicht erreichbar.{" "}
-          <button type="button" className="link-btn" onClick={reconnect}>Erneut versuchen</button>
-          {savedAlbums > 0 && route.name !== "offline" && <> <a href="#/offline">Offline-Alben hören</a></>}
+        <div className={local ? "offline calm" : "offline"}>
+          {local ? "Ohne Verbindung" : "Audiobank ist nicht erreichbar."}{" "}
+          <button type="button" className="link-btn" onClick={reconnect}>{local ? "Neu verbinden" : "Erneut versuchen"}</button>
         </div>
       )}
       <PhoneSession />
 
-      <main key={JSON.stringify(route)}>{view(route, () => setZonesOpen(true))}</main>
+      <main key={JSON.stringify(route)}>{local ?? view(route, () => setZonesOpen(true))}</main>
 
-      {offlinePlaying && <OfflinePlayerBar />}
-      {(!offlinePlaying || route.name === "now") && <PlayerBar full={route.name === "now"} onOpenZones={() => setZonesOpen(true)} />}
+      {albumPlaying && <OfflinePlayerBar />}
+      {phonePlaying && <PhonePlayerBar />}
+      {!local && (!offlinePlaying || route.name === "now") && <PlayerBar full={route.name === "now"} onOpenZones={() => setZonesOpen(true)} />}
       {zonesOpen && <ZoneSheet onClose={() => setZonesOpen(false)} />}
     </div>
     </ActionMenuProvider>
     </PlaylistPickerProvider>
   );
+}
+
+/** Pages that go on without a server, with what is kept on this device. */
+const KEPT: Partial<Record<Route["name"], Kept>> = {
+  home: "all", offline: "all", library: "albums", audiobooks: "books", audiobook: "books", podcasts: "episodes", podcast: "episodes",
+};
+function withoutServer(route: Route, phonePlaying: boolean) {
+  if (route.name === "now") return phonePlaying ? <PhonePlayerView /> : <OfflineView only="all" />;
+  if (route.name === "phone") return <PhonePlayerView />;
+  const only = KEPT[route.name];
+  return only ? <OfflineView only={only} /> : null;
 }
 
 function view(route: Route, openZones: () => void) {
@@ -159,6 +172,8 @@ function view(route: Route, openZones: () => void) {
       return <ArtistByName key={`${route.artistName}|${route.mbid ?? ""}`} name={route.artistName} mbid={route.mbid} />;
     case "radio":
       return <RadioView key={`${route.source}|${route.node}`} source={route.source} node={route.node} title={route.title} q={route.q} />;
+    case "phone":
+      return <PhonePlayerView />;
     case "offline":
       return <OfflineView />;
     case "audiobooks":

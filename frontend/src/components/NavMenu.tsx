@@ -1,7 +1,7 @@
 import { useEffect, useState, type ComponentType } from "react";
 import { api } from "../api";
 import { href, type Route } from "../router";
-import { useAsync } from "../state";
+import { useAsync, useZone } from "../state";
 import {
   Bookmark, Close, Gear, Menu, NavAlbum, NavArtist, NavBook, NavDiscover, NavHome, NavNow, NavOffline, NavPlaylist, NavPodcast, NavRadio,
   NavStream, Plus, Search,
@@ -29,7 +29,15 @@ const LIBRARY: Item[] = [
   { href: "#/artists", label: "Künstler", icon: NavArtist,
     active: (r) => r === "artists" || r === "artist" || r === "artist-lms" || r === "artist-name" },
   { href: "#/audiobooks", label: "Hörbücher", icon: NavBook, active: (r) => r === "audiobooks" || r === "audiobook" },
-  { href: "#/offline", label: "Offline-Alben", icon: NavOffline, active: (r) => r === "offline" },
+  { href: "#/offline", label: "Auf diesem Gerät", icon: NavOffline, active: (r) => r === "offline" },
+];
+
+/** Without a server: the pages that show what is kept on this device. */
+const AWAY: Item[] = [
+  { href: "#/home", label: "Start", icon: NavHome, active: (r) => r === "home" || r === "offline" },
+  { href: "#/library", label: "Alben", icon: NavAlbum, active: (r) => r === "library" },
+  { href: "#/audiobooks", label: "Hörbücher", icon: NavBook, active: (r) => r === "audiobooks" || r === "audiobook" },
+  { href: "#/podcasts", label: "Podcasts", icon: NavPodcast, active: (r) => r === "podcasts" || r === "podcast" },
 ];
 
 function NavLink({ i, route, close }: { i: Item; route: Route["name"]; close: () => void }) {
@@ -96,6 +104,7 @@ function StreamPlaylists({ close }: { close: () => void }) {
 export function NavMenu({ route }: { route: Route["name"] }) {
   const [open, setOpen] = useState(false);
   const close = () => setOpen(false);
+  const { away } = useZone();
   const { data: tidal } = useAsync((s) => api.tidalMixes(s), [], "tidal-mixes");
   const stream = tidal?.status === "ok";
 
@@ -119,17 +128,19 @@ export function NavMenu({ route }: { route: Route["name"] }) {
           <div className="nav-backdrop" onClick={close} />
           <nav id="nav-menu" className="nav-menu">
             <div className="nav-tools">
-              <a href="#/search" className={route === "search" ? "nav-tool on" : "nav-tool"} onClick={close}
-                aria-label="Suche" title="Suche"><Search /></a>
+              {!away && <a href="#/search" className={route === "search" ? "nav-tool on" : "nav-tool"} onClick={close}
+                aria-label="Suche" title="Suche"><Search /></a>}
               <a href="#/settings" className={route === "settings" ? "nav-tool on" : "nav-tool"} onClick={close}
                 aria-label="Einstellungen" title="Einstellungen"><Gear /></a>
               <LightToggle />
             </div>
+            {away ? AWAY.map((i) => <NavLink key={i.href} i={i} route={route} close={close} />) : <>
             {mainItems(stream).map((i) => <NavLink key={i.href} i={i} route={route} close={close} />)}
             <div className="nav-head">Bibliothek</div>
             {LIBRARY.map((i) => <NavLink key={i.href} i={i} route={route} close={close} />)}
             <OwnPlaylists route={route} close={close} />
             {stream && <StreamPlaylists close={close} />}
+            </>}
           </nav>
         </>
       )}
