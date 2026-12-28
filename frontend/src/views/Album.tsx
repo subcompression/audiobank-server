@@ -15,6 +15,7 @@ import { SOURCE_NAMES } from "../components/VersionBadge";
 import { AudiobookView } from "./Audiobooks";
 import { labelHref } from "./Label";
 import { OfflineButton } from "../components/OfflineButton";
+import { Stars } from "../components/Stars";
 import { LaterButton } from "../components/LaterButton";
 import { AddToPlaylistButton, usePlaylistPicker } from "../components/PlaylistPicker";
 
@@ -167,6 +168,7 @@ function AlbumPage({ editorial, deps, lmsAlbumId, tidal: tidalProp }: Props) {
             {album.catalog_number && <span>{album.catalog_number}</span>}
             {tracks.data?.length ? <span>{tracks.data.length} Titel</span> : null}
           </div>
+          <Stars artist={tidal?.artist || album.artist_credit || ""} title={tidal?.title || album.title} lmsAlbumId={versionsOf} />
           <MyListens listens={album.my_listens} what="dieses Album" ofWhat="Alben" />
           {versionsOf != null && <VersionPicker lmsAlbumId={versionsOf} current={fromTidal ? "tidal-search" : libId} />}
           {canPlay && (

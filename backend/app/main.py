@@ -34,6 +34,7 @@ from app.api import (
     playlists,
     podcasts,
     radio,
+    ratings,
     saved_concerts,
     search,
     server_settings,
@@ -62,6 +63,7 @@ from app.services.label_catalog import LabelCatalog
 from app.services.library_sync import LibrarySync
 from app.services.phone_player import PhoneClock, Relays
 from app.services.podcasts import PodcastService
+from app.services.ratings import RatingService
 from app.services.releases import NewReleaseService
 from app.services.scrobbler import Scrobbler
 from app.services.tidal_photos import TidalPhotos
@@ -145,6 +147,7 @@ def create_app(
         app.state.podcasts = podcast_service
         audiobook_service = AudiobookService(sessionmaker, lms_client)
         app.state.audiobooks = audiobook_service
+        app.state.ratings = RatingService(sessionmaker, lms_client)
         app.state.audiobook_files = AudiobookFiles(lms_client)
 
 
@@ -214,7 +217,7 @@ def create_app(
     async def _lms_error(_: Request, exc: LMSError):
         return JSONResponse(status_code=502, content={"detail": str(exc)})
 
-    for module in (health, players, autoplay, lms, library, labels, later, search, suggest, genres, editorial, home, covers, me, mixes, phone, offline, radio, podcasts, audiobooks, saved_concerts, concert_settings, server_settings, listenbrainz, library_cleanup, playlists, voice):
+    for module in (health, players, autoplay, lms, library, labels, later, search, suggest, genres, editorial, home, covers, me, mixes, phone, offline, radio, podcasts, audiobooks, saved_concerts, concert_settings, server_settings, listenbrainz, library_cleanup, playlists, ratings, voice):
         app.include_router(module.router)
 
     mount_frontend(app, settings.frontend_dir)

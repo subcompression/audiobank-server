@@ -251,7 +251,8 @@ async def _play(wish: str, player: Player, volume: int | None, play: bool, reque
             await lms.set_volume(member, level)
 
     if radio is None:
-        tracks = await draw_tracks(lms, members, random.Random(), await request.app.state.audiobooks.album_ids())
+        tracks = await draw_tracks(lms, members, random.Random(), await request.app.state.audiobooks.album_ids(),
+                                   await request.app.state.ratings.by_album())
         if not tracks:
             return _no("no_music", f"Zu {name} habe ich keine Musik gefunden.", **found)
         if play:

@@ -204,6 +204,11 @@ function MenuSheet({ target, onClose, say }: { target: MenuTarget; onClose: () =
             <Radio />Künstler-Radio starten
           </button>
         )}
+        {artist && (
+          <button className="action" onClick={run("Radio aus deiner Sammlung läuft", (zone) => api.collectionRadio(zone, artist))}>
+            <Radio />Radio aus meiner Sammlung
+          </button>
+        )}
         {target.kind === "album" ? (
           <>
             <a className="action" href={target.href} onClick={onClose}>Zum Album</a>

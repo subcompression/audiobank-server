@@ -5,16 +5,18 @@ import { AlbumCard, ArtistLinks } from "../components/ArtistLink";
 import { lmsAlbumMenu } from "../components/ActionMenu";
 import { Cover } from "../components/Cover";
 import { Search } from "../components/icons";
+import { RATED, starsText, type RatedEvent } from "../components/Stars";
 import { mergeAlbumPages, albumNote } from "../components/VersionBadge";
 import { href } from "../router";
 import { useAsync } from "../state";
 import { LabelList, labelHref } from "./Label";
 import type { LmsAlbum } from "../types";
 
-type Sort = "artistalbum" | "played" | "new" | "yearalbum" | "album" | "random" | "labels";
+type Sort = "artistalbum" | "played" | "new" | "yearalbum" | "album" | "random" | "rated" | "unrated" | "labels";
 // label, and which way the arrow points in the sort's own order (null: it has no direction)
 const SORTS: [Sort, string, "up" | "down" | null][] = [
   ["artistalbum", "Künstler", "up"], ["played", "Am häufigsten gehört", "down"],
+  ["rated", "Sterne", "down"], ["unrated", "Noch ohne Sterne", "up"],
   ["new", "Zuletzt hinzugefügt", "down"], ["yearalbum", "Erscheinungsjahr", "up"],
   ["album", "Albumtitel", "up"], ["random", "Zufall", null], ["labels", "Label", null],
 ];
@@ -31,6 +33,17 @@ const PAGE = 100; // the most the server hands out at once
 /** The wall as you left it, order included ("Zufall"), for coming back from an album. */
 let kept: { key: string; albums: LmsAlbum[]; fetched: number; done: boolean; at: number } | null = null;
 const KEEP_MS = 30 * 60 * 1000;
+
+// stars given on an album page: the album leaves the kept list of unrated ones, the list by stars is stale
+window.addEventListener(RATED, (e) => {
+  const { lmsAlbumId, stars } = (e as RatedEvent).detail;
+  if (kept?.key.startsWith("rated|") || (kept?.key.startsWith("unrated|") && stars == null)) kept = null;
+  else if (kept?.key.startsWith("unrated|")) {
+    const is = (a: LmsAlbum) => a.id === lmsAlbumId || !!a.versions?.some((v) => v.id === lmsAlbumId);
+    const gone = kept.albums.filter(is).reduce((n, a) => n + (a.versions?.length ?? 1), 0);
+    kept = { ...kept, albums: kept.albums.filter((a) => !is(a)), fetched: kept.fetched - gone };
+  }
+});
 
 /** Album wall with infinite scroll. */
 export function LibraryView() {
@@ -187,13 +200,18 @@ export function LibraryView() {
             : "Noch nichts gehört."}
         </p>
       )}
+      {(sort === "rated" || sort === "unrated") && done && !loading && !error && !albums.length && (
+        <p className="small muted" style={{ marginTop: 16 }}>
+          {sort === "rated" ? "Noch keine Sterne vergeben. Das geht auf jeder Albumseite." : "Alle Alben haben Sterne."}
+        </p>
+      )}
       <div className="grid" style={{ marginTop: 24 }}>
         {albums.map((a) => (
           <AlbumCard key={a.id} to={href(`/album/lms/${a.id}`)}
             cover={<Cover src={coverUrl(a.artwork_track_id, 400)} alt={a.album} find={{ artist: a.artist, album: a.album }} />}
             title={a.album}
             artist={<ArtistLinks name={a.artist} lmsIds={a.artist_id} />}
-            extra={sort === "played" && a.plays ? `${a.plays}× gehört` : albumNote(a)} menu={lmsAlbumMenu(a)} />
+            extra={sort === "played" && a.plays ? `${a.plays}× gehört` : sort === "rated" && a.stars ? starsText(a.stars) : albumNote(a)} menu={lmsAlbumMenu(a)} />
         ))}
       </div>
       {loading && <GridLoading n={albums.length ? 6 : 12} />}

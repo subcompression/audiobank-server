@@ -1174,6 +1174,13 @@ h1 .count { color: var(--text-3); font-weight: 400; margin-left: var(--s2); }
 .list .item > .row-add { grid-column: 4; }
 .is-new { color: var(--link) !important; }
 
+/* ---------- stars on the album page */
+.stars { display: flex; min-height: var(--tap); margin: var(--s1) 0 0 calc(var(--s2) * -1); }
+.stars button { display: grid; place-items: center; width: 40px; height: var(--tap); padding: 0; border: 0; background: none;
+  color: var(--text-3); cursor: pointer; }
+.stars svg { width: 24px; height: 24px; }
+.stars button.on, .stars button:hover { color: var(--link); }
+
 /* ================================================================ tap areas
    what looks small still takes a finger: an invisible field of at least --tap around it */
 .btn, .chip, .link-btn, .linklike, .light-toggle, .sort-button, .sec-head > .artist-link, .h-link, .concert-links a, .back-link,

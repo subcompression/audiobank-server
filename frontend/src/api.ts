@@ -117,6 +117,9 @@ const q = (params: Record<string, string | number | boolean | undefined | null>)
   ).toString();
 const pid = (id: string) => encodeURIComponent(id);
 
+/** An album to give stars to: one of the library by its Lyrion id, any other by name. */
+export type RatedAlbum = { lms_album_id: number } | { artist: string; title: string };
+
 /** Hits per kind the search asks for (the server allows no more). */
 export const SEARCH_LIMIT = 100;
 
@@ -186,6 +189,11 @@ export const api = {
   playMix: (id: string, seedId: number, cmd: "load" | "add" | "insert" = "load", index = 0) =>
     post<{ ok: boolean; tracks: number }>(`/api/players/${pid(id)}/mix`, { seed_id: seedId, cmd, index }),
   artistRadio: (id: string, name: string) => post<{ ok: boolean; url: string }>(`/api/players/${pid(id)}/artist-radio`, { name }),
+  collectionRadio: (id: string, name: string) =>
+    post<{ ok: boolean; tracks: number }>(`/api/players/${pid(id)}/collection-radio`, { name }),
+  stars: (album: RatedAlbum, signal?: AbortSignal) => get<{ stars: number | null }>(`/api/ratings?${q({ ...album })}`, signal),
+  setStars: (album: RatedAlbum, stars: number | null) =>
+    request<{ stars: number | null }>("PUT", `/api/ratings?${q({ ...album })}`, { stars }),
   autoplay: (id: string, signal?: AbortSignal) =>
     get<{ enabled: boolean; similar: boolean; provider: string | null }>(`/api/players/${pid(id)}/autoplay`, signal),
   setAutoplay: (id: string, enabled: boolean) =>

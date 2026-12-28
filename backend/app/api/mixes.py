@@ -20,7 +20,7 @@ from datetime import timedelta
 from typing import Literal, TypeVar
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -28,8 +28,10 @@ from app.db.models import Artist, ArtistSimilar, NewRelease, PlayHistory
 from app.deps import LMS, PlayerId
 from app.lms.models import Track
 from app.providers.base import ProviderError
+from app.services.artist_groups import artist_key
 from app.services.audiobooks import not_in_albums
 from app.services.enrichment import now_utc
+from app.services.ratings import WEIGHT
 
 router = APIRouter(tags=["mixes"])
 
@@ -158,13 +160,26 @@ async def mixes(request: Request) -> dict:
     return {"date": day, "mixes": out, "daily": daily}
 
 
-async def draw_tracks(lms, members: list[Artist], rng: random.Random, books: set[int] = frozenset()) -> list[Track]:
-    """Tracks of these artists from the library, the same share of each, interleaved; no audiobooks."""
+async def draw_tracks(lms, members: list[Artist], rng: random.Random, books: set[int] = frozenset(),
+                      stars: dict[int, int] | None = None) -> list[Track]:
+    """Tracks of these artists from the library, interleaved; no audiobooks. Albums with many stars come
+    up more often, those with one star never; without stars every artist gets the same share."""
+    stars = stars or {}
     per_artist = await asyncio.gather(*(lms.artist_tracks(a.lms_contributor_id) for a in members if a.lms_contributor_id))
-    per_artist = [[t for t in tracks if t.album_id not in books] for tracks in per_artist]
-    quota = math.ceil(MIX_TRACKS / max(1, len(per_artist)))
-    picks = [rng.sample(t, min(quota, len(t))) for t in per_artist]
-    return interleave(picks)[:MIX_TRACKS]
+    pools: list[list[tuple[Track, float]]] = []
+    for tracks in per_artist:
+        weighed = [(t, WEIGHT[stars.get(t.album_id, 3)]) for t in tracks if t.album_id not in books]
+        if pool := [(t, w) for t, w in weighed if w > 0]:
+            pools.append(pool)
+    # an artist whose albums are liked gets up to twice the usual share
+    shares = [min(2.0, sum(w for _, w in pool) / len(pool)) for pool in pools]
+    picks = []
+    for pool, share in zip(pools, shares, strict=True):
+        quota = math.ceil(MIX_TRACKS * share / sum(shares))
+        # weighted draw without repeats: the heavier a title, the closer its number is to 1
+        order = sorted(((rng.random() ** (1 / w), i) for i, (_, w) in enumerate(pool)), reverse=True)
+        picks.append([pool[i][0] for _, i in order[:quota]])
+    return spread(picks)[:MIX_TRACKS]
 
 
 async def _mix(request: Request, lms, seed_id: int) -> tuple[dict, list[Track]]:
@@ -177,7 +192,8 @@ async def _mix(request: Request, lms, seed_id: int) -> tuple[dict, list[Track]]:
             raise HTTPException(404, "Diesen Mix gibt es nicht")
         members = await mix_artists(session, seed)
         number = next((m["number"] for m in await _todays_mixes(session, day, books) if m["seed"]["id"] == seed.id), None)
-    tracks = await draw_tracks(lms, members, random.Random(f"mix-{day}-{seed.id}"), books)
+    stars = await request.app.state.ratings.by_album()
+    tracks = await draw_tracks(lms, members, random.Random(f"mix-{day}-{seed.id}"), books, stars)
     info = {"date": day, "number": number, "seed": _ref(seed), "artists": [_ref(a) for a in members]}
     return info, tracks
 
@@ -337,6 +353,17 @@ def interleave(per_artist: list[list[T]]) -> list[T]:
     return out
 
 
+def spread(per_artist: list[list[T]]) -> list[T]:
+    """Like `interleave`, but an artist with more tracks is spread over the whole length instead of
+    being left over at the end. Starts with the first artist."""
+    placed = [((i + 0.5) / len(tracks), n, t) for n, tracks in enumerate(per_artist) for i, t in enumerate(tracks)]
+    placed.sort(key=lambda p: p[:2])
+    first = next((i for i, p in enumerate(placed) if p[1] == 0), None)
+    if first:
+        placed.insert(0, placed.pop(first))
+    return [t for _, _, t in placed]
+
+
 @router.post("/api/players/{player_id}/mix")
 async def play_mix(player_id: PlayerId, body: MixPlayBody, request: Request, lms: LMS) -> dict:
     _, tracks = await _mix(request, lms, body.seed_id)
@@ -345,4 +372,40 @@ async def play_mix(player_id: PlayerId, body: MixPlayBody, request: Request, lms
     await lms.queue_control(player_id, body.cmd, track_id=",".join(str(t.id) for t in tracks))
     if body.cmd == "load" and 0 < body.index < len(tracks):
         await lms.queue_jump(player_id, body.index)
+    return {"ok": True, "tracks": len(tracks)}
+
+
+async def radio_artists(session: AsyncSession, name: str) -> list[Artist]:
+    """The artist and similar ones that have music in the library. All entries of the name count: the
+    similar artists may be stored with another spelling than the music ("The Clash", "Clash, The")."""
+    rows = (await session.execute(select(Artist.id, Artist.name))).all()
+
+    def same_name() -> list[int]:  # takes a moment for some thousand names: not in the event loop
+        want = artist_key(name)
+        return [i for i, n in rows if artist_key(n) == want]
+
+    out: dict[str, Artist] = {}
+    seeds = [await session.get(Artist, i) for i in await asyncio.to_thread(same_name)]
+    seeds.sort(key=lambda a: not (a.in_library and a.lms_contributor_id))
+    for seed in seeds:
+        for a in await mix_artists(session, seed):
+            if a.in_library and a.lms_contributor_id:
+                out.setdefault(artist_key(a.name), a)
+    return list(out.values())[:MIX_ARTISTS]
+
+
+class CollectionRadioBody(BaseModel):
+    name: str = Field(min_length=1, max_length=512)
+
+
+@router.post("/api/players/{player_id}/collection-radio")
+async def collection_radio(player_id: PlayerId, body: CollectionRadioBody, request: Request, lms: LMS) -> dict:
+    """Artist radio from your own collection: this artist and similar ones, by your stars, new each time."""
+    async with request.app.state.db_sessionmaker() as session:
+        members = await radio_artists(session, body.name)
+    tracks = await draw_tracks(lms, members, random.Random(), await request.app.state.audiobooks.album_ids(),
+                               await request.app.state.ratings.by_album())
+    if not tracks:
+        raise HTTPException(404, f"In deiner Sammlung ist nichts Passendes zu „{body.name}“")
+    await lms.queue_control(player_id, "load", track_id=",".join(str(t.id) for t in tracks))
     return {"ok": True, "tracks": len(tracks)}

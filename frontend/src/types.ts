@@ -355,6 +355,8 @@ export interface AudiobookDetail extends Audiobook {
 export interface LmsAlbum {
   /** only in "Am häufigsten wiedergegeben": titles played from it */
   plays?: number;
+  /** only in the list by stars */
+  stars?: number | null;
   id: number;
   album: string;
   artist: string | null;

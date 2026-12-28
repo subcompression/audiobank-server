@@ -427,3 +427,16 @@ class AudiobookPlace(Base):
     position_s: Mapped[int] = mapped_column(Integer)
     finished: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     listened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AlbumRating(Base):
+    """The listener's stars for an album, for its files and its streamed copy alike.
+    Kept by artist and title, because Lyrion's album ids change with a full rescan."""
+
+    __tablename__ = "album_ratings"
+
+    album_key: Mapped[str] = mapped_column(String(1600), primary_key=True)
+    artist: Mapped[str] = mapped_column(String(1024))
+    title: Mapped[str] = mapped_column(String(512))
+    stars: Mapped[int] = mapped_column(Integer)  # 1 to 5
+    rated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

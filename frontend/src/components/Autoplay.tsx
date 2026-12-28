@@ -43,27 +43,32 @@ export function AutoplayToggle({ zoneId }: { zoneId: string }) {
   );
 }
 
-/** Starts TIDAL's artist mix in the current zone. */
+/** Artist radio in the current zone: TIDAL's artist mix, or similar artists from the own collection. */
 export function ArtistRadioButton({ name }: { name: string }) {
   const { zoneId } = useZone();
   const [msg, setMsg] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const start = async () => {
+  const [busy, setBusy] = useState<"tidal" | "own" | null>(null);
+  const start = async (from: "tidal" | "own") => {
     if (!zoneId) return setMsg("Wähle zuerst einen Lautsprecher");
-    setBusy(true);
+    setBusy(from);
     try {
-      await api.artistRadio(zoneId, name);
-      setMsg("Künstler-Radio läuft");
+      await (from === "own" ? api.collectionRadio : api.artistRadio)(zoneId, name);
+      setMsg(from === "own" ? "Radio aus deiner Sammlung läuft" : "Künstler-Radio läuft");
     } catch (e) {
       setMsg((e as Error).message);
     } finally {
-      setBusy(false);
+      setBusy(null);
       window.setTimeout(() => setMsg(null), 3000);
     }
   };
   return (
     <>
-      <button className="btn" onClick={start} disabled={busy}><Radio />{busy ? "Startet …" : "Künstler-Radio"}</button>
+      <button className="btn" onClick={() => start("tidal")} disabled={!!busy}>
+        <Radio />{busy === "tidal" ? "Startet …" : "Künstler-Radio"}
+      </button>
+      <button className="btn" onClick={() => start("own")} disabled={!!busy}>
+        <Radio />{busy === "own" ? "Startet …" : "Radio aus meiner Sammlung"}
+      </button>
       {msg && <span className="small muted" style={{ alignSelf: "center" }}>{msg}</span>}
     </>
   );
