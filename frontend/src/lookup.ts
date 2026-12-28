@@ -5,7 +5,8 @@ import { api, coverUrl, imageUrl } from "./api";
 
 const STORE = "audiobank.pictures";
 const DAY = 86400000;
-const KEEP = 400;
+const KEEP = 1000;
+const NOBODY = /^(various( artists)?|unknown artist|verschiedene interpreten|diverse|va)$/i;
 
 /** TIDAL's answers, kept on this device: a search there takes seconds. "" = nothing found. */
 type Stored = Record<string, [path: string, at: number]>;
@@ -71,6 +72,7 @@ async function album(artist: string, title: string): Promise<string | null> {
 }
 
 async function artist(name: string): Promise<string | null> {
+  if (NOBODY.test(name.trim())) return null;
   return fromTidal(`artist ${plain(name)}`, async () => {
     for (const n of names(name)) {
       const same = answered(await api.suggestTidal(n.slice(0, 64))).artists.filter((a) => plain(a.name) === plain(n) && imageUrl(a.image));

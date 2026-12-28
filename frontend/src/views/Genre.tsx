@@ -2,7 +2,7 @@ import { api } from "../api";
 import { GridLoading, Problem } from "../components/States";
 import { artistHref } from "../components/ArtistLink";
 import { Skeleton } from "../components/Editorial";
-import { Img } from "../components/Img";
+import { ArtistImg } from "../components/ArtistImg";
 import { href, usePageState } from "../router";
 import { useAsync } from "../state";
 
@@ -93,7 +93,7 @@ function Photo({ name, src }: { name: string; src: string | null }) {
   return (
     <span className="photo">
       <span className="initials" aria-hidden>{initialsOf(name)}</span>
-      <Img src={src} />
+      <ArtistImg name={name} src={src} />
     </span>
   );
 }

@@ -66,3 +66,27 @@ def test_unknown_album_stays_without_cover(client):
     client.post("/api/later", json={"artist": "Nobody", "title": "Nothing", "href": "#/album/by-name?artist=Nobody"})
     assert client.get("/api/later").json()["items"][0]["cover"] is None
     client.delete("/api/later", params={"artist": "Nobody", "title": "Nothing"})
+
+def test_artist_saved_without_photo_gets_it_later(client):
+    from app.db.models import Artist, ArtistBio
+
+    async def add_artist():
+        async with client.app.state.db_sessionmaker() as s, s.begin():
+            s.add_all([Artist(id=70, name="Chat Pile"), Artist(id=71, name="Namesake", mbid="other")])
+
+    async def add_photos():
+        async with client.app.state.db_sessionmaker() as s, s.begin():
+            s.add_all([ArtistBio(artist_id=i, source="tidal", lang="", title="x", summary="", source_url="",
+                                 image_url="/imageproxy/x/image.jpg") for i in (70, 71)])
+
+    def covers():
+        return {i["artist"]: i["cover"] for i in client.get("/api/later").json()["items"]}
+
+    client.portal.call(add_artist)
+    for name, href in (("Chat Pile", "#/artist/70"), ("chat pile live", "#/artist/70"),
+                       ("Namesake", "#/artist/by-name?name=Namesake&mbid=mine"), ("wifiskeleton", "#/artist/99")):
+        client.post("/api/later", json={"kind": "artist", "artist": name, "href": href})
+    assert set(covers().values()) == {None}
+    client.portal.call(add_photos)
+    assert covers() == {"Chat Pile": "/api/artists/70/image", "chat pile live": "/api/artists/70/image",
+                        "Namesake": None, "wifiskeleton": None}

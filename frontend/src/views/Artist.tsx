@@ -74,7 +74,7 @@ function ArtistPage({ fetcher, deps }: { fetcher: (s: AbortSignal) => Promise<Ar
       <div className="btn-row">
         <ArtistRadioButton name={artist.name} />
         <LaterButton kind="artist" artist={artist.name}
-          cover={artist.image?.url ? `/api/artists/${artist.id}/image` : null} />
+          cover={artist.image?.url ? `/api/artists/${artist.id}/image` : imageUrl(tidal?.artist?.image, 300)} />
       </div>
     </>
   );

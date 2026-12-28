@@ -4,6 +4,7 @@ import { api, coverUrl, imageUrl, trackCover } from "../api";
 import { AlbumCard, ArtistLinks, artistHref } from "../components/ArtistLink";
 import { lmsAlbumMenu, LATER_CHANGED } from "../components/ActionMenu";
 import { Cover } from "../components/Cover";
+import { ArtistImg } from "../components/ArtistImg";
 import { Img } from "../components/Img";
 import { Skeleton } from "../components/Editorial";
 import { attempt } from "../components/notify";
@@ -217,7 +218,7 @@ function DailyPick({ data }: { data: Mixes["daily"] }) {
 }
 
 function ArtistPhoto({ id, name }: { id: number; name: string }) {
-  return <Img src={`/api/artists/${id}/image`} fallback={<span className="initials" aria-hidden>{initialsOf(name)}</span>} />;
+  return <ArtistImg name={name} src={`/api/artists/${id}/image`} fallback={<span className="initials" aria-hidden>{initialsOf(name)}</span>} />;
 }
 
 /** Daily mixes: an artist you play a lot plus the similar ones in your library – your own files. */
@@ -331,7 +332,7 @@ function RecommendedArtists({ items }: { items: DiscoverItem[] }) {
         {items.slice(0, 12).map((d) => (
           <a key={d.mbid ?? d.name} className="artist-round" href={artistHref({ name: d.name, mbid: d.mbid })}>
             <span className="round-photo">
-              <Img src={d.mbid ? `/api/covers/artist/${d.mbid}` : null} />
+              <ArtistImg name={d.name} src={d.mbid ? `/api/covers/artist/${d.mbid}` : null} />
               <span className="initials" aria-hidden>{initialsOf(d.name)}</span>
             </span>
             <span className="t">{d.name}</span>
@@ -375,7 +376,7 @@ function ListenLater({ page = false }: { page?: boolean }) {
             <div key={i.key} className="later-tile">
               <a className="card artist-card" href={i.href}>
                 <span className="artist-photo">
-                  <Img src={i.cover} fallback={<span className="initials" aria-hidden>{initialsOf(i.artist)}</span>} />
+                  <ArtistImg name={i.artist} src={i.cover} fallback={<span className="initials" aria-hidden>{initialsOf(i.artist)}</span>} />
                 </span>
                 <div className="t">{i.artist}</div>
                 <div className="s">Künstler</div>

@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { GridLoading, Problem } from "../components/States";
 import { api } from "../api";
-import { Img } from "../components/Img";
+import { ArtistImg } from "../components/ArtistImg";
 import { href } from "../router";
 import { useAsync } from "../state";
 import type { LibraryArtist } from "../types";
@@ -66,7 +66,7 @@ export function ArtistsView() {
 function Avatar({ a }: { a: LibraryArtist }) {
   return (
     <span className="artist-avatar" aria-hidden>
-      <Img src={a.image && a.artist_id != null ? `/api/artists/${a.artist_id}/image` : null}
+      <ArtistImg name={a.name} src={a.image && a.artist_id != null ? `/api/artists/${a.artist_id}/image` : null}
         fallback={a.name.slice(0, 1).toUpperCase()} />
     </span>
   );

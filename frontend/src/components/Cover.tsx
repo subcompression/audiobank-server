@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { searchCoverUrl } from "../api";
-import { lookUpPicture } from "../lookup";
 import { Img } from "./Img";
+import { useLookUp } from "./useLookUp";
 import { NavAlbum } from "./icons";
 
 // covers that stay on screen (player bar) recover when the server was briefly unreachable
@@ -21,28 +21,16 @@ export function Cover({ src, also, alt, className, badge, find, artist }: {
   const fallback = find?.artist && find?.album ? searchCoverUrl(find.artist, find.album) : null;
   const name = artist ?? (find?.album ? find.artist : null);
   const title = artist ? null : find?.album;
-  const [found, setFound] = useState<{ key: string; url: string | null } | null>(null);
-  const key = `${name ?? ""}\n${title ?? ""}`;
   const box = useRef<HTMLDivElement>(null);
-  const candidates = [src, also, fallback, found?.key === key ? found.url : null].filter((c): c is string => !!c);
-  const show = candidates.find((c) => !failed.includes(c)) ?? null;
+  const candidates = [src, also, fallback].filter((c): c is string => !!c);
+  const usable = candidates.find((c) => !failed.includes(c)) ?? null;
+  const found = useLookUp(box, !usable, name, title);
+  const show = usable ?? (found && !failed.includes(found) ? found : null);
   useEffect(() => {
     if (!failed.length || show || retries >= RETRY_MS.length) return;
     const t = setTimeout(() => { setFailed([]); setRetries((n) => n + 1); }, RETRY_MS[retries]);
     return () => clearTimeout(t);
   }, [failed, show, retries]);
-  const lookUp = !show && !!name && found?.key !== key;
-  useEffect(() => {
-    if (!lookUp || !name || !box.current) return;
-    let gone = false;
-    const seen = new IntersectionObserver((entries) => {
-      if (!entries.some((e) => e.isIntersecting)) return;
-      seen.disconnect();
-      lookUpPicture(name, title).then((url) => { if (!gone) setFound({ key, url }); }, () => undefined);
-    }, { rootMargin: "100px" });
-    seen.observe(box.current);
-    return () => { gone = true; seen.disconnect(); };
-  }, [lookUp, key]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div ref={box} className={`cover ${className ?? ""}`}>
       {show

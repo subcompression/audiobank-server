@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { api, coverUrl, imageUrl } from "../api";
 import { ArtistLinks, Row, artistHref } from "../components/ArtistLink";
 import { Cover } from "../components/Cover";
-import { Img } from "../components/Img";
+import { ArtistImg } from "../components/ArtistImg";
 import { Bookmark, NavPlaylist, NextUp, Play, Plus } from "../components/icons";
 import { AddToPlaylistButton, PLAYLISTS_CHANGED, usePlaylistPicker } from "../components/PlaylistPicker";
 import { duration } from "../format";
@@ -24,7 +24,7 @@ export function MixCollage({ artists, number, big = false }: { artists: MixArtis
   const faces = artists.filter((a) => a.mbid).slice(0, 4);
   return (
     <div className={`cover mix-cover${big ? " mix-cover-big" : ""}`}>
-      {faces.map((a) => <Img key={a.id} src={`/api/covers/artist/${a.mbid}`} fallback={<span />} />)}
+      {faces.map((a) => <ArtistImg key={a.id} name={a.name} src={`/api/covers/artist/${a.mbid}`} also={`/api/artists/${a.id}/image`} fallback={<span />} />)}
       {number != null && <span className="mix-label">Tagesmix {number}</span>}
     </div>
   );

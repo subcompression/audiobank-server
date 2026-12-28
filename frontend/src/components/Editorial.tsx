@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { ACCOLADES, SOURCE_NAMES, dateRange, reviewScore, roleName } from "../format";
 import { href } from "../router";
-import { Img } from "./Img";
+import { ArtistImg } from "./ArtistImg";
 import { More } from "./More";
 import type { AlbumView, CreditEntry, Review, SourceStatus } from "../types";
 
@@ -240,7 +240,8 @@ function PersonPhoto({ id, name, has, loading }: { id: number; name: string; has
   const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
   return (
     <span className={`photo${loading ? " loading" : ""}`}>
-      <Img src={has ? `/api/artists/${id}/image` : null} fallback={<span className="initials" aria-hidden>{initials}</span>} />
+      {loading ? <span className="initials" aria-hidden>{initials}</span>
+        : <ArtistImg name={name} src={has ? `/api/artists/${id}/image` : null} fallback={<span className="initials" aria-hidden>{initials}</span>} />}
     </span>
   );
 }

@@ -16,9 +16,9 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
-from app.db.models import Album, AppState, NewRelease, PlayHistory
+from app.db.models import Album, AppState, Artist, ArtistBio, NewRelease, PlayHistory
 from app.providers.matching import normalize, similarity
 
 router = APIRouter(prefix="/api/later", tags=["later"])
@@ -34,6 +34,7 @@ COVER = re.compile(
 LMS_IMAGE_PATH = re.compile(r"^/(imageproxy|music)/[\x21-\x7e]{1,1400}$")
 COVERID = re.compile(r"^[0-9A-Za-z-]{1,64}$")
 ALBUM_HREF = re.compile(r"^#/album/(lms/)?(\d{1,12})(?:\?|$)")
+ARTIST_HREF = re.compile(r"^#/artist/(lms/)?(\d{1,12})(?:\?|$)")
 COVER_SIZE = 300
 
 
@@ -90,6 +91,27 @@ async def find_cover(session, item: dict) -> str | None:
         if same_artist(row.artist_credit):
             return f"/api/covers/release-group/{row.release_group_mbid}"
     return None
+
+
+async def find_photo(session, item: dict) -> str | None:
+    """The photo of an artist remembered before there was one: of the artist the link names, else of
+    an artist of this name. (TIDAL's picture for artists without a photo is looked up by the page.)"""
+    href = item.get("href") or ""
+    photos = select(Artist.id).join(ArtistBio, ArtistBio.artist_id == Artist.id).where(ArtistBio.image_url.is_not(None))
+    found = None
+    if m := ARTIST_HREF.match(href):
+        column = Artist.lms_contributor_id if m.group(1) else Artist.id
+        found = await session.scalar(photos.where(column == int(m.group(2))).limit(1))
+    if found is None:
+        same = photos.where(func.lower(Artist.name) == item["artist"].lower())
+        if mbid := (parse_qs(urlsplit(href[1:]).query).get("mbid") or [None])[0]:  # not a namesake's
+            same = same.where(or_(Artist.mbid == mbid, Artist.mbid.is_(None)))
+        found = await session.scalar(same.order_by(Artist.in_library.desc(), Artist.id).limit(1))
+    return f"/api/artists/{found}/image" if found is not None else None
+
+
+async def find_picture(session, item: dict) -> str | None:
+    return await (find_photo if item.get("kind") == "artist" else find_cover)(session, item)
 
 
 class LaterItem(BaseModel):
@@ -159,10 +181,7 @@ async def listen_later(request: Request) -> dict:
             keep = [i for i in items if not played(i, plays)]
             changed = len(keep) != len(items)
             for i in keep:
-                if (
-                    i.get("kind", "album") == "album" and not i.get("cover")
-                    and (cover := await find_cover(session, i))
-                ):
+                if not i.get("cover") and (cover := await find_picture(session, i)):
                     i["cover"] = cover  # remembered, so this lookup happens once
                     changed = True
             if changed:
@@ -196,8 +215,8 @@ async def add(request: Request, body: LaterItem) -> dict:
     async with request.app.state.db_sessionmaker() as session:
         items = [i for i in await _load(session) if i["key"] != key]
         entry = {**body.model_dump(), "key": key, "added_at": datetime.now(UTC).isoformat()}
-        if body.kind == "album" and not entry["cover"]:
-            entry["cover"] = await find_cover(session, entry)
+        if not entry["cover"]:
+            entry["cover"] = await find_picture(session, entry)
         items.insert(0, entry)
         await _store(session, items)
     return {"saved": True}

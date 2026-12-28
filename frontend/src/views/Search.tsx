@@ -84,6 +84,7 @@ export function Suggestions({ query, onPick }: { query: string; onPick: () => vo
   );
   const artists = data?.artists ?? [];
   const albums = data?.albums ?? [];
+  const onTidal = new Map((tidalFor === query ? tidal.data?.artists ?? [] : []).map((a) => [a.name.toLowerCase(), a.image]));
   const known = new Set(artists.map((a) => a.name.toLowerCase()));
   const tidalArtists = (tidalFor === query ? tidal.data?.artists ?? [] : [])
     .filter((a) => !known.has(a.name.toLowerCase()));
@@ -94,7 +95,8 @@ export function Suggestions({ query, onPick }: { query: string; onPick: () => vo
       {artists.map((a) => (
         <li key={`a${a.id}`} role="option" aria-selected={false}>
           <a href={href(`/artist/${a.id}`)} onClick={onPick}>
-            <SuggestPhoto id={a.id} name={a.name} has={a.has_image} />
+            {a.has_image ? <SuggestPhoto id={a.id} name={a.name} />
+              : <TidalPhoto name={a.name} image={onTidal.get(a.name.toLowerCase()) ?? null} />}
             <span className="sg-main">
               <Highlight text={a.name} query={query} />
               <span className="sg-sub">{a.in_library ? "Künstler · in deiner Bibliothek" : "Künstler"}</span>
@@ -134,11 +136,11 @@ export function Suggestions({ query, onPick }: { query: string; onPick: () => vo
   );
 }
 
-function SuggestPhoto({ id, name, has }: { id: number; name: string; has: boolean }) {
+function SuggestPhoto({ id, name }: { id: number; name: string }) {
   const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
   return (
     <span className="sg-photo">
-      <Img src={has ? `/api/artists/${id}/image` : null} fallback={initials} />
+      <Img src={`/api/artists/${id}/image`} fallback={initials} />
     </span>
   );
 }
