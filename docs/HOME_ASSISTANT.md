@@ -76,11 +76,30 @@ POST /api/voice/wish
 [Ollama](https://ollama.com) auf dem eigenen Rechner, am besten auf demselben wie audiobank. Das Modell `qwen3.5:4b` braucht
 rund 3,5 GB Platz und 4 GB Arbeitsspeicher, solange es geladen ist, und es bleibt geladen.
 
-```bash
-ollama pull qwen3.5:4b
+**Neben audiobank in Docker**, von außen nicht erreichbar. Beim fertigen Image in der `docker-compose.yml` unter `services:` ergänzen:
+
+```yaml
+  ollama:
+    image: ollama/ollama
+    restart: unless-stopped
+    volumes:
+      - ollama:/root/.ollama
 ```
 
-In der `.env`: `OLLAMA_URL=http://<Rechner>:11434`. Beim Start lädt audiobank das Modell und lässt es die immer gleiche
+Ganz unten unter `volumes:` kommt `ollama:` dazu, und bei `audiobank` unter `environment:` die Zeile
+`OLLAMA_URL: http://ollama:11434`. Dann:
+
+```bash
+docker compose up -d ollama
+docker compose exec ollama ollama pull qwen3.5:4b
+docker compose up -d
+```
+
+**Ollama läuft schon woanders:** dort `ollama pull qwen3.5:4b` und bei audiobank `OLLAMA_URL=http://<Rechner>:11434` eintragen (selbst
+gebaut: in der `.env`). Ollama hört ab Werk nur auf den eigenen Rechner. Damit der Container von audiobank es erreicht, muss es mit
+`OLLAMA_HOST` für das Netz geöffnet werden.
+
+Beim Start lädt audiobank das Modell und lässt es die immer gleiche
 Anweisung einmal lesen; danach dauert ein Wunsch etwa zwei Sekunden (gemessen auf einem Core i7-1260P mit sechs Kernen, ohne
 Grafikkarte). Direkt nach einem Neustart von Ollama dauert der erste länger. Ollama hat keinen Zugangsschutz: nicht ins Internet
 freigeben.

@@ -132,6 +132,11 @@ Player-ID aus `GET /api/players` nehmen, dann in `/docs` bei `PUT /api/players/{
 3. `GET /api/tidal/status` muss `"status": "ok"` liefern. Sonst steht im `detail`, was fehlt (`not_installed`, `not_configured`, `no_player`).
 4. Für Hi-Res: im Plugin Qualität *Lossless/HiRes* wählen (Standard *High* = AAC).
 
+### Sterne für Alben
+
+Auf der Albumseite gibst du 1 bis 5 Sterne. Mixe und Sprachbefehle spielen Alben mit 4 und 5 Sternen öfter, mit 2 selten und mit 1 nie.
+Die Bibliothek lässt sich nach Sternen sortieren. Die Sterne stehen nur in der Datenbank von audiobank, nie in den Musikdateien.
+
 ### Konzerte
 
 In den Einstellungen unter „Konzerte“ Stadt und Umkreis eintragen. audiobank sucht dann die Konzerthäuser im
@@ -161,9 +166,14 @@ audiobank lässt sich mit [Home Assistant](https://www.home-assistant.io/) verbi
 > „Spiel was wie Nick Drake im Wohnzimmer“
 
 audiobank stellt dazu bis zu 50 Titel vom Künstler und von ähnlichen aus deiner Sammlung zusammen und startet sie im
-genannten Raum. Verstanden werden Sätze mit einem **Künstler**, also „Spiel was wie …“. Freie Wünsche wie „Spiel entspannte Musik
-zum Kochen“ gehen noch nicht, siehe [Geplant](#geplant-freie-wünsche). Reicht die Sammlung nicht, nimmt es das TIDAL-Radio. Auch ungenau verstandene Namen werden erkannt, und die Antwort
-kommt als Satz zum Vorlesen zurück. Es geht eingetippt in Assist oder gesprochen, wenn Home Assistant dafür eingerichtet ist.
+genannten Raum. Reicht die Sammlung nicht, nimmt es das TIDAL-Radio. Auch ungenau verstandene Namen werden erkannt, und die
+Antwort kommt als Satz zum Vorlesen zurück. Es geht eingetippt in Assist oder gesprochen, wenn Home Assistant dafür eingerichtet ist.
+
+| Satz | Sprachmodell nötig? |
+|---|---|
+| „Spiel was wie Nick Drake“ | nein |
+| „Mach die Musik aus“, „Weiter“, „Nächstes Lied“, „Etwas leiser“ | nein |
+| „Leg mal was Jazziges aus den Sechzigern auf“, „Spiel entspannte Musik zum Kochen“, „Spiel das neue Album von Low“ | ja, siehe [Freie Wünsche](#freie-wünsche) |
 
 Die Schnittstelle ist mit einem eigenen Schlüssel geschützt und lässt sich auch aus Automationen aufrufen. Fertige Konfiguration
 zum Übernehmen, geprüft mit Home Assistant 2026.12.3: [docs/HOME_ASSISTANT.md](docs/HOME_ASSISTANT.md).
@@ -179,13 +189,20 @@ zum Übernehmen, geprüft mit Home Assistant 2026.12.3: [docs/HOME_ASSISTANT.md]
   rund 8 Sekunden je Satz, auf einem Intel NUC unter einer Sekunde. Fürs Sprechen ist deshalb ein PC oder NUC besser.
 - **Speech-to-Phrase**, die schnelle Erkennung für den Raspberry Pi, reicht nicht. Sie kennt nur
   [vorgegebene Sätze](https://www.home-assistant.io/blog/2025/02/13/voice-chapter-9-speech-to-phrase/), hier kann aber jeder Künstlername vorkommen.
-- **Alles auf einem Rechner** (audiobank, Lyrion, Home Assistant, Whisper): 8 GB Arbeitsspeicher. Das ist geschätzt, nicht gemessen.
+- **Alles auf einem Rechner** (audiobank, Lyrion, Home Assistant, Whisper): 8 GB Arbeitsspeicher, mit Sprachmodell 16 GB.
+  Das ist geschätzt, nicht gemessen.
 
-### Geplant: freie Wünsche
+### Freie Wünsche
 
-„Spiel entspannte Musik zum Kochen“ soll später ein kleines Sprachmodell verstehen, das bei dir zu Hause läuft, zum Beispiel über Ollama.
-**Das gibt es noch nicht.** Ein Raspberry Pi wird dafür voraussichtlich nicht reichen. Grob geschätzt braucht es einen neueren PC oder NUC
-mit 16 GB Arbeitsspeicher; eine Grafikkarte macht die Antworten deutlich schneller. Gemessen ist davon noch nichts.
+Freie Wünsche nach Musikrichtung, Stimmung, Anlass oder Album brauchen ein kleines Sprachmodell, das bei dir zu Hause läuft
+([Ollama](https://ollama.com) mit `qwen3.5:4b`). **Das ist freiwillig und ab Werk aus.** Ohne Modell geht alles andere aus der Tabelle genauso.
+
+- Es braucht rund 4 GB Arbeitsspeicher zusätzlich, solange es geladen ist, und 3,5 GB Platz.
+- Auf einem NUC mit Core i7-1260P dauert ein Wunsch ohne Grafikkarte etwa zwei Sekunden. Auf einem Raspberry Pi ist es nicht geprüft
+  und voraussichtlich zu langsam.
+- Stimmungen sind aus den Musikrichtungen der Künstler geschätzt.
+
+Einrichten: [docs/HOME_ASSISTANT.md](docs/HOME_ASSISTANT.md#sprachmodell-einrichten).
 
 ## Entwicklung
 
