@@ -235,7 +235,7 @@ def _loads(fake_lms):
 
 def test_off_unless_set_up(client, post, fake_lms):
     out = post("wish", wish="Leg mal was Jazziges auf")
-    assert out["reason"] == "wishes_off" and fake_lms.calls == []
+    assert out["reason"] == "wishes_off" and {c[0] for _, c in fake_lms.calls} == {"serverstatus"}
     assert client.post("/api/voice/wish", json={"wish": "Jazz"}).status_code == 401
 
 

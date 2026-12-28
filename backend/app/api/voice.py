@@ -10,6 +10,9 @@ POST /api/voice/wish {"wish": "Leg mal was Jazziges aus den Sechzigern in der K�
 Plain wishes (an artist, an album, "was wie …") are answered as above; the rest is read by a language model on
 your own computer (app.services.wishes, off without OLLAMA_URL).
 
+POST /api/voice/control {"command": "Mach die Musik aus"} stops, goes on, skips, changes the volume (app.services.controls).
+/wish understands these commands as well, /control never starts new music.
+
 The answer is always 200 with `ok` and a sentence to speak in `say`, also when nothing was found –
 a voice assistant has to say something in either case. Only a wrong key (401) and an invalid request
 (422) are errors. Without a volume in the wish it is left alone.
@@ -22,7 +25,7 @@ import logging
 import random
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -31,7 +34,7 @@ from sqlalchemy import func, or_, select
 
 from app.api.mixes import MIX_ARTISTS, MIX_MIN_ARTISTS, _similar, draw_tracks, mix_artists
 from app.api.phone import is_phone
-from app.api.players import group_members
+from app.api.players import _volume_of, group_members
 from app.api.search import Tidal
 from app.db.models import Album, AlbumArtist, Artist, ArtistSimilar, ArtistTag
 from app.deps import LMS, Zones
@@ -39,7 +42,7 @@ from app.lms.client import LMSClient, LMSError
 from app.lms.models import Player
 from app.lms.tidal import TidalClient, TidalUnavailable
 from app.providers.matching import normalize, spoken_similarity, strip_edition
-from app.services import access_key, voice, wishes
+from app.services import access_key, controls, voice, wishes
 from app.services.album_versions import SOURCE_ORDER, source_of
 from app.services.artist_groups import artist_key
 from app.services.zones import VolumeLockedError, ZoneSettingsService
@@ -50,6 +53,7 @@ log = logging.getLogger(__name__)
 TIDAL_EXACT_MIN = 5  # shorter names exist on TIDAL in any spelling ("Kann")
 
 OPEN_FOR_S = 120  # how long a question back ("In welchem Raum …?") can be answered
+PAUSED_FOR_S = 3600  # "weiter" goes on where a spoken "Stopp" was, for this long
 ASKS_ROOM = {"room_missing", "room_unknown", "room_unsure", "room_offline"}
 
 
@@ -62,6 +66,7 @@ class OpenWish:
     volume: int | None
     play: bool
     free: bool = False  # a whole sentence, see voice_wish
+    control: controls.Control | None = None  # a command instead of a wish: "leiser"
 
 
 def _require_key(request: Request, authorization: Annotated[str, Header()] = "") -> None:
@@ -84,6 +89,11 @@ class VoiceWishBody(BaseModel):
     play: bool = Field(True, description="false: only say what would be played")
 
 
+class VoiceControlBody(BaseModel):
+    command: str = Field(min_length=1, max_length=200, description="the whole sentence: 'Musik in der Küche leiser'")
+    play: bool = Field(True, description="false: only say what would be done")
+
+
 class VoiceRoomBody(BaseModel):
     room: str = Field(min_length=1, max_length=100, description="the answer to the question for the room")
 
@@ -93,7 +103,7 @@ class VoiceAnswer(BaseModel):
     say: str
     reason: Literal["artist_unsure", "artist_unknown", "no_music", "room_missing", "room_unknown",
                     "room_unsure", "room_offline", "volume_fixed", "nothing_open", "lyrion", "album_unknown", "genre_unknown",
-                    "nothing_fits", "not_understood", "wishes_off", "model_silent"] | None = None
+                    "nothing_fits", "not_understood", "wishes_off", "model_silent", "nothing_plays", "nothing_paused"] | None = None
     artist: str | None = None
     room: str | None = None
     player_id: str | None = None
@@ -103,6 +113,8 @@ class VoiceAnswer(BaseModel):
     volume: int | None = None  # set before the music started
     album: str | None = None
     understood: str | None = None  # a free wish, in short: "Jazz aus den Sechzigern"
+    action: controls.Action | None = None  # a command was carried out, no new music
+    player_ids: list[str] = []  # … in these rooms
 
 
 def _no(reason: str, say: str, **more) -> VoiceAnswer:
@@ -185,6 +197,8 @@ async def voice_play(body: VoicePlayBody, request: Request, lms: LMS, zones: Zon
 @router.post("/wish", dependencies=[Depends(_require_key)])
 async def voice_wish(body: VoiceWishBody, request: Request, lms: LMS, zones: Zones, tidal: Tidal) -> VoiceAnswer:
     """A whole sentence in free words. Room and volume are read here, never by the model."""
+    if done := await _control(body.wish, body.play, request, lms, zones):
+        return done
     if request.app.state.wish_reader is None:
         return _no("wishes_off", "Freie Musikwünsche sind in audiobank nicht eingeschaltet.")
     wish, volume = voice.split_volume(body.wish)
@@ -204,10 +218,20 @@ async def voice_room(body: VoiceRoomBody, request: Request, lms: LMS, zones: Zon
     """The answer to a question for the room."""
     open_wish: OpenWish | None = getattr(request.app.state, "voice_open", None)
     if open_wish is None or time.monotonic() - open_wish.asked_at > OPEN_FOR_S:
+        if voice.split_volume(body.room)[1] is not None and (done := await _control(body.room, True, request, lms, zones)):
+            return done  # "in der Küche auf 20 Prozent" without a question before
         return _no("nothing_open", "Gerade ist kein Musikwunsch offen. Sag zum Beispiel: Spiel was wie Nick Drake in der Küche.")
     room, volume = voice.split_volume(body.room)
+    if open_wish.control:
+        return await _carry_out(replace(open_wish.control, room=room), open_wish.play, request, lms, zones)
     return await _answer(open_wish.wish, room, open_wish.volume if volume is None else volume, open_wish.play,
                          request, lms, zones, tidal, free=open_wish.free)
+
+
+@router.post("/control", dependencies=[Depends(_require_key)])
+async def voice_control(body: VoiceControlBody, request: Request, lms: LMS, zones: Zones) -> VoiceAnswer:
+    """Stop, go on, skip, louder, softer. Anything else is not understood, never a wish for music."""
+    return await _control(body.command, body.play, request, lms, zones) or _no("not_understood", "Das habe ich nicht verstanden.")
 
 
 async def _answer(wish: str, room: str, volume: int | None, play: bool, request: Request, lms: LMSClient,
@@ -531,3 +555,163 @@ async def _play_choice(wish: wishes.Wish, artist: voice.Known | None, place: Pla
     return VoiceAnswer(ok=True, say=f"Ich spiele {what} {place.where}.{place.loud}{hint}", understood=what, volume=place.volume,
                        artist=artist.spoken if artist else None, source="library", artists=[a.name for a in members],
                        tracks=len(tracks), **room)
+
+
+# ---------------------------------------------------------------- commands
+
+
+@dataclass(slots=True)
+class Group:
+    """Rooms that play the same; often just one."""
+
+    ids: list[str]  # all of them, hidden ones too
+    rooms: list[Player]  # those to talk about
+    plays: bool
+
+    @property
+    def where(self) -> str:
+        return " und ".join(dict.fromkeys(voice.in_room(p.name) for p in self.rooms))
+
+    @property
+    def phone(self) -> bool:
+        return all(is_phone(i) for i in self.ids)
+
+
+async def _groups(lms: LMSClient, zones: ZoneSettingsService) -> tuple[list[Player], list[Group]]:
+    """-> (all rooms, also those that are off; the connected ones by group)"""
+    status, synced = await asyncio.gather(lms.server_status(), lms.sync_groups())
+    on = {p.playerid: p for p in status.players if p.connected}
+    together = [[i for i in g.member_ids if i in on] for g in synced]
+    together += [[i] for i in on if not any(i in g for g in together)]
+    groups = [Group(g, [on[i] for i in g if not zones.get(i).hidden], any(on[i].isplaying for i in g)) for g in together]
+    return [p for p in status.players if not zones.get(p.playerid).hidden], [g for g in groups if g.rooms]
+
+
+def _rooms_first(groups: list[Group]) -> list[Group]:
+    """Somebody may listen on the phone meanwhile: it is meant only when no room is."""
+    return [g for g in groups if not g.phone] or groups
+
+
+async def _control(text: str, act: bool, request: Request, lms: LMSClient, zones: ZoneSettingsService) -> VoiceAnswer | None:
+    """None: not a command."""
+    try:
+        names = [p for p in (await lms.server_status()).players if not zones.get(p.playerid).hidden]
+    except LMSError:
+        names = []
+    found = controls.read(text, lambda room: bool(voice.match_rooms(room, names)))
+    if found is None:
+        return _no("not_understood", "Das habe ich nicht verstanden.") if controls.nearly(text) else None
+    return await _carry_out(found, act, request, lms, zones)
+
+
+async def _carry_out(control: controls.Control, act: bool, request: Request, lms: LMSClient, zones: ZoneSettingsService) -> VoiceAnswer:
+    try:
+        answer = await _controlled(control, act, request, lms, zones)
+    except LMSError as exc:
+        log.warning("voice: %s", exc)
+        answer = _no("lyrion", "Der Musikserver antwortet gerade nicht.")
+    asks = answer.reason in ASKS_ROOM
+    request.app.state.voice_open = OpenWish(time.monotonic(), "", None, act, control=control) if asks else None
+    log.info("voice: %s -> %s", control, answer.reason or answer.say)
+    return answer
+
+
+async def _controlled(control: controls.Control, act: bool, request: Request, lms: LMSClient, zones: ZoneSettingsService) -> VoiceAnswer:
+    players, groups = await _groups(lms, zones)
+    named: Player | None = None
+    if control.room:
+        found = voice.match_rooms(control.room, players)
+        if not found:
+            return _no("room_unknown", f"Den Raum {control.room} kenne ich nicht.")
+        if len(found) > 1:
+            return _no("room_unsure", f"Welchen Raum meinst du: {' oder '.join(dict.fromkeys(p.name for p in found[:3]))}?")
+        named = found[0]
+        if not named.connected:
+            return _no("room_offline", f"{voice.room_name(named.name)} ist gerade nicht erreichbar.", room=named.name)
+        groups = [g for g in groups if named.playerid in g.ids]
+
+    action = control.action
+    if action == "resume":
+        chosen = await _paused(groups, bool(named), request, lms)
+        if isinstance(chosen, VoiceAnswer):
+            return chosen
+    elif action in ("change", "volume") and named:
+        chosen = groups  # also before the music starts
+    else:
+        chosen = _rooms_first([g for g in groups if g.plays])
+        if not chosen:
+            where = voice.in_room(named.name) if named else ""
+            return _no("nothing_plays", f"{where[0].upper()}{where[1:]} läuft gerade nichts." if named else "Gerade läuft nichts.")
+        if len(chosen) > 1 and action != "pause":
+            return _no("room_missing", "In welchem Raum?")
+
+    if action in ("change", "volume"):
+        only = [named.playerid] if named else chosen[0].ids  # a room named is this room alone, not the whole group
+        return await _set_level(control, only, players, act, lms, zones)
+
+    if act:
+        for group in chosen:
+            match action:
+                case "pause":
+                    await lms.pause(group.ids[0], True)
+                case "resume":
+                    await lms.pause(group.ids[0], False)
+                case "next":
+                    await lms.next(group.ids[0])
+                case "previous":
+                    await lms.previous(group.ids[0])
+        if action == "pause":
+            request.app.state.voice_paused = (time.monotonic(), {i for g in chosen for i in g.ids})
+        elif action == "resume":
+            request.app.state.voice_paused = None
+    where = " und ".join(g.where for g in chosen)
+    say = {"pause": f"Pause {where}.", "resume": f"Es geht weiter {where}.", "next": f"Nächster Titel {where}.",
+           "previous": f"Vorheriger Titel {where}."}[action]
+    return VoiceAnswer(ok=True, say=say, action=action, player_ids=[i for g in chosen for i in g.ids])
+
+
+async def _paused(groups: list[Group], named: bool, request: Request, lms: LMSClient) -> list[Group] | VoiceAnswer:
+    """What "weiter" goes on with: what was stopped by voice last, else the only music that is paused."""
+    modes = await asyncio.gather(*(lms.player_status(g.ids[0]) for g in groups), return_exceptions=True)
+    paused = [g for g, s in zip(groups, modes, strict=True) if not isinstance(s, BaseException) and s.mode == "pause"]
+    since, ids = getattr(request.app.state, "voice_paused", None) or (0.0, set())
+    if ids and time.monotonic() - since < PAUSED_FOR_S and (last := [g for g in paused if ids & set(g.ids)]):
+        return last
+    if any(g.plays for g in _rooms_first(groups)):  # never start another room, maybe a loud one, on top
+        return _no("nothing_paused", "Die Musik läuft schon.")
+    paused = _rooms_first(paused)
+    if not paused:
+        return _no("nothing_paused", "Es ist nichts angehalten. Sag einfach, was du hören möchtest, zum Beispiel: Spiel was wie Nick Drake.")
+    if len(paused) > 1 and not named:
+        return _no("room_missing", "In welchem Raum soll es weitergehen?")
+    return paused
+
+
+async def _set_level(control: controls.Control, ids: list[str], players: list[Player], act: bool, lms: LMSClient,
+                     zones: ZoneSettingsService) -> VoiceAnswer:
+    """Each room from where it is, so the balance between grouped rooms stays."""
+    names = {p.playerid: voice.room_name(p.name) for p in players}
+    targets: dict[str, int] = {}
+    stays: list[str] = []
+    for i in ids:
+        if is_phone(i):
+            stays.append("Die Lautstärke am Handy stellst du dort selbst ein.")
+            continue
+        try:
+            if control.volume is not None:
+                targets[i] = await zones.target_volume(i, volume=control.volume, delta=None)
+                continue
+            now = await _volume_of(lms, i)
+            target = await zones.target_volume(i, volume=now + control.step(now), delta=None)
+            targets[i] = max(target, min(now, controls.NEVER_SILENT)) if control.change < 0 else target
+        except VolumeLockedError as exc:
+            if i in names:
+                stays.append(f"{names[i]} bleibt fest auf {exc.fixed_volume} Prozent.")
+    # Lyrion may copy each change to the whole group: the lowest limit comes last and holds
+    for i, level in sorted(targets.items(), key=lambda t: t[1], reverse=True) if act else ():
+        await lms.set_volume(i, level)
+    said = list(dict.fromkeys(f"{names[i]} {level} Prozent" for i, level in targets.items() if i in names))
+    say = " ".join([*([", ".join(said) + "."] if said else []), *stays])
+    if not targets:
+        return _no("volume_fixed", say or "Die Lautstärke lässt sich hier nicht ändern.")
+    return VoiceAnswer(ok=True, say=say, action=control.action, player_ids=list(targets), volume=next(iter(targets.values())))
