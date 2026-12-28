@@ -288,9 +288,14 @@ async def volume(player_id: PlayerId, body: VolumeBody, lms: LMS, zones: Zones) 
     return {"ok": True, "volume": target}
 
 
-async def _group_members(lms: LMSClient, player_id: str) -> list[str]:
+async def group_members(lms: LMSClient, player_id: str) -> dict[str, str]:
+    """id -> name of all players in this one's sync group; empty when it plays alone."""
     groups = await lms.sync_groups()
-    return next((g.member_ids for g in groups if player_id in g.member_ids), [player_id])
+    return next((dict(zip(g.member_ids, g.member_names, strict=False)) for g in groups if player_id in g.member_ids), {})
+
+
+async def _group_members(lms: LMSClient, player_id: str) -> list[str]:
+    return list(await group_members(lms, player_id)) or [player_id]
 
 
 async def _volume_of(lms: LMSClient, player_id: str) -> int:

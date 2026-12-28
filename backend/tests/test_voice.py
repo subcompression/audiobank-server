@@ -101,6 +101,9 @@ def test_key_file_is_made_once_and_private(tmp_path):
 # ---------------------------------------------------------------- the endpoint
 
 
+grouped: dict = {}  # the real sync_groups; `say` starts with rooms that play alone
+
+
 @pytest.fixture
 def say(client, monkeypatch):
     """Slint with two similar artists in the library; Low without any."""
@@ -121,6 +124,11 @@ def say(client, monkeypatch):
     async def no_tidal(self, *a, **kw):
         raise TidalUnavailable("not_installed", "kein TIDAL")
     monkeypatch.setattr(TidalClient, "best_artist", no_tidal)
+
+    async def alone(self):
+        return []
+    grouped["sync_groups"] = LMSClient.sync_groups
+    monkeypatch.setattr(LMSClient, "sync_groups", alone)
 
     def post(artist, room="Wohnzimmer", **more):
         res = client.post("/api/voice/play", json={"artist": artist, "room": room, **more},
@@ -225,6 +233,26 @@ def test_volume_is_set_before_the_music(say, fake_lms):
     changes = _changes(fake_lms)
     assert changes[0] == (KITCHEN, ["mixer", "volume", "20"]) and changes[1][1][:2] == ["playlistcontrol", "cmd:load"]
     assert len(changes) == 2
+
+
+def test_volume_is_for_all_grouped_rooms(say, fake_lms, client, monkeypatch):
+    monkeypatch.setattr(LMSClient, "sync_groups", grouped["sync_groups"])
+    out = say("Slint in der Küche auf 20 %", room=None)
+    assert out["say"] == "Ich spiele Musik wie Slint in der Küche und im Wohnzimmer. Lautstärke 20 Prozent."
+    *volumes, (player, cmd) = _changes(fake_lms)
+    assert sorted(volumes) == [(PLAYER, ["mixer", "volume", "20"]), (KITCHEN, ["mixer", "volume", "20"])]
+    assert player == KITCHEN and cmd[0] == "playlistcontrol"
+
+    client.put(f"/api/players/{PLAYER}/settings", json={"volume_mode": "variable", "max_volume": 10})
+    fake_lms.calls.clear()
+    say("Slint in der Küche auf 20 %", room=None)
+    assert _changes(fake_lms)[:2] == [(KITCHEN, ["mixer", "volume", "20"]), (PLAYER, ["mixer", "volume", "10"])]
+
+    client.put(f"/api/players/{PLAYER}/settings", json={"volume_mode": "fixed", "fixed_volume": 100})
+    fake_lms.calls.clear()
+    out = say("Slint in der Küche auf 20 %", room=None)
+    assert out["ok"] and out["say"].endswith("Lautstärke 20 Prozent. Wohnzimmer bleibt fest auf 100 Prozent.")
+    assert _changes(fake_lms)[0] == (KITCHEN, ["mixer", "volume", "20"]) and len(_changes(fake_lms)) == 2
 
 
 def test_volume_only_when_something_plays(say, fake_lms):

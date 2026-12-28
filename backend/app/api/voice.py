@@ -3,7 +3,7 @@
 POST /api/voice/play {"artist": "Nick Drake", "room": "Wohnzimmer"}
 Header: Authorization: Bearer <key from data/…/voice_key.txt>
 
-A volume in the wish ("in der Küche auf 20 %") is set before the music starts. When the answer asks
+A volume in the wish ("in der Küche auf 20 %") is set before the music starts, in all rooms grouped with it. When the answer asks
 for the room, POST /api/voice/room {"room": "Küche"} within two minutes plays the open wish there.
 
 The answer is always 200 with `ok` and a sentence to speak in `say`, also when nothing was found –
@@ -26,6 +26,7 @@ from sqlalchemy import func, or_, select
 
 from app.api.mixes import MIX_ARTISTS, MIX_MIN_ARTISTS, draw_tracks, mix_artists
 from app.api.phone import is_phone
+from app.api.players import group_members
 from app.api.search import Tidal
 from app.db.models import Artist, ArtistSimilar
 from app.deps import LMS, Zones
@@ -200,7 +201,19 @@ async def _play(wish: str, player: Player, volume: int | None, play: bool, reque
         except VolumeLockedError as exc:  # it may be far louder than what was asked for: play nothing
             return _no("volume_fixed", f"{exc}. Ich spiele deshalb nichts. Lass die Lautstärke im Satz weg.",
                        room=player.name)
-    where = voice.in_room(player.name)
+    names = await group_members(lms, player.playerid)
+    names.setdefault(player.playerid, player.name)
+    targets: dict[str, int] = {}  # rooms grouped with this one play the same: the volume is meant for all
+    stays = ""
+    if target is not None:
+        for member in names:
+            try:
+                targets[member] = await zones.target_volume(member, volume=volume, delta=None)
+            except VolumeLockedError as exc:
+                if not zones.get(member).hidden:
+                    stays += f" {voice.room_name(names[member])} bleibt fest auf {exc.fixed_volume} Prozent."
+    rooms = [player.name, *(n for m, n in names.items() if m != player.playerid and not zones.get(m).hidden)]
+    where = " und ".join(dict.fromkeys(voice.in_room(n) for n in rooms))
     async with request.app.state.db_sessionmaker() as session:
         # the comparison takes a moment for some thousand names: not in the event loop
         known = await _known_artists(session)
@@ -228,13 +241,14 @@ async def _play(wish: str, player: Player, volume: int | None, play: bool, reque
         radio = await _tidal_radio(tidal, name) if len(members) < MIX_MIN_ARTISTS else None
 
     found = {"artist": name, "room": player.name, "player_id": player.playerid}
-    loud = "" if target is None else f" Lautstärke {target} Prozent."
+    loud = "" if target is None else f" Lautstärke {target} Prozent.{stays}"
     if volume is not None and on_device:
         loud = " Die Lautstärke stellst du am Gerät selbst ein."
 
     async def set_volume() -> None:  # before the music, or it starts at the old volume
-        if target is not None:
-            await lms.set_volume(player.playerid, target)
+        # Lyrion may copy each change to the whole group: the lowest limit comes last and holds
+        for member, level in sorted(targets.items(), key=lambda t: t[1], reverse=True):
+            await lms.set_volume(member, level)
 
     if radio is None:
         tracks = await draw_tracks(lms, members, random.Random(), await request.app.state.audiobooks.album_ids())

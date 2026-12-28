@@ -28,8 +28,8 @@ Nur ein falscher Schlüssel (401) und eine unvollständige Anfrage (422) sind Fe
 - Bis zu 50 Titel vom Künstler und von ähnlichen aus der Sammlung. Sie ersetzen die Warteschlange im Raum.
 - Sind weniger als drei Künstler dafür da: das TIDAL-Radio des Künstlers, ohne TIDAL seine eigenen Titel.
 - Namen werden nach Schreibung und Klang verglichen („Splint“ = Slint). Ist das Ergebnis unsicher, kommt eine Rückfrage.
-- Nennt der Wunsch eine Lautstärke, wird sie vor dem Start im genannten Raum eingestellt, höchstens bis zur Grenze der
-  Zone. Sonst bleibt sie, wie sie ist. Hat die Zone eine feste Lautstärke, sagt audiobank das und spielt nichts.
+- Nennt der Wunsch eine Lautstärke, wird sie vor dem Start eingestellt, in allen Räumen, die mit dem genannten gruppiert
+  sind, höchstens bis zur Grenze der jeweiligen Zone. Sonst bleibt sie, wie sie ist. Hat die Zone eine feste Lautstärke, sagt audiobank das und spielt nichts.
 - Ausgeblendete Zonen zählen nicht.
 
 ## Rückfrage nach dem Raum
