@@ -10,7 +10,7 @@ from app.lms.client import LMSClient
 from app.lms.models import Player, Track
 from app.lms.tidal import TidalClient, TidalItem
 from app.services import access_key
-from app.services.voice import Known, clean_wish, in_room, match_artist, match_rooms, split_room
+from app.services.voice import Known, clean_wish, in_room, match_artist, match_rooms, split_room, split_volume
 from tests.conftest import KITCHEN, PLAYER
 
 
@@ -59,6 +59,23 @@ def test_wish_and_room_are_taken_apart():
         assert clean_wish(wish) == "Nick Drake"
     assert split_room("Nick Drake in der Küche") == ("Nick Drake", "Küche")
     assert split_room("Explosions in the Sky im Bad") == ("Explosions in the Sky", "Bad")
+
+
+@pytest.mark.parametrize("text, rest, volume", [
+    ("Nick drake in der Küche auf 20% Lautstärke", "Nick drake in der Küche", 20),
+    ("Nick Drake auf 20 Prozent in der Küche", "Nick Drake in der Küche", 20),
+    ("Low im Bad bei zwanzig Prozent.", "Low im Bad", 20),
+    ("Low im Bad mit einer Lautstärke von fünfundzwanzig", "Low im Bad", 25),
+    ("Low im Bad, Lautstärke 30", "Low im Bad", 30),
+    ("Low im Bad auf 15", "Low im Bad", 15),
+    ("Küche auf Lautstärke 200", "Küche", 100),
+    ("Küche mit 10 Lautstärke", "Küche", 10),
+    ("Level 42 in der Küche auf 20 %", "Level 42 in der Küche", 20),
+    ("Level 42", "Level 42", None), ("Haircut 100 im Bad", "Haircut 100 im Bad", None),
+    ("Die Fantastischen Vier", "Die Fantastischen Vier", None), ("Blink 182 im Bad", "Blink 182 im Bad", None),
+])
+def test_volume_in_the_wish(text, rest, volume):
+    assert split_volume(text) == (rest, volume)
 
 
 def test_rooms():
@@ -185,6 +202,73 @@ def test_answers_when_nothing_fits(say, fake_lms, client):
     assert _loads(fake_lms) == []
     fake_lms.down = True
     assert say("Slint")["reason"] == "lyrion"
+
+
+def _changes(fake_lms):
+    return [(p, c[:3]) for p, c in fake_lms.calls
+            if c[0] in ("playlistcontrol", "playlist") or (c[0] == "mixer" and c[-1] != "?")]
+
+
+@pytest.fixture
+def room(client):
+    def post(text):
+        res = client.post("/api/voice/room", json={"room": text},
+                          headers={"Authorization": f"Bearer {client.app.state.voice_key}"})
+        assert res.status_code == 200, res.text
+        return res.json()
+    return post
+
+
+def test_volume_is_set_before_the_music(say, fake_lms):
+    out = say("was wie Slint in der Küche auf 20% Lautstärke", room=None)
+    assert out["ok"] and out["volume"] == 20 and out["say"] == "Ich spiele Musik wie Slint in der Küche. Lautstärke 20 Prozent."
+    changes = _changes(fake_lms)
+    assert changes[0] == (KITCHEN, ["mixer", "volume", "20"]) and changes[1][1][:2] == ["playlistcontrol", "cmd:load"]
+    assert len(changes) == 2
+
+
+def test_volume_only_when_something_plays(say, fake_lms):
+    say("Slint in der Küche auf 20 %", room=None, play=False)
+    say("Kann in der Küche auf 20 %", room=None)
+    assert _changes(fake_lms) == []
+
+
+def test_volume_respects_the_zone(say, fake_lms, client):
+    client.put(f"/api/players/{KITCHEN}/settings", json={"volume_mode": "variable", "max_volume": 40})
+    assert say("Slint in der Küche auf 90 %", room=None)["volume"] == 40
+    client.put(f"/api/players/{PLAYER}/settings", json={"volume_mode": "fixed", "fixed_volume": 100})
+    fake_lms.calls.clear()
+    out = say("Slint im Wohnzimmer auf 20 %", room=None)
+    assert out["reason"] == "volume_fixed" and "fest auf 100" in out["say"] and _changes(fake_lms) == []
+
+
+def test_the_question_for_the_room_can_be_answered(say, room, fake_lms):
+    assert room("Küche")["reason"] == "nothing_open"
+    assert say("was wie Slint auf 20 %", room=None)["reason"] == "room_missing"
+    assert room("Keller")["reason"] == "room_unknown"  # still open
+    out = room("in der küche")
+    assert out["ok"] and out["player_id"] == KITCHEN and out["volume"] == 20
+    assert _changes(fake_lms)[0] == (KITCHEN, ["mixer", "volume", "20"])
+    assert room("Küche")["reason"] == "nothing_open"  # answered once
+
+
+def test_answer_with_a_volume_after_a_room_that_is_not_there(say, room):
+    assert say("Slint im Keller", room=None)["reason"] == "room_missing"
+    out = room("Küche auf 15 Prozent")
+    assert out["ok"] and out["artist"] == "Slint" and out["volume"] == 15
+
+
+def test_an_old_question_is_forgotten(say, room, client):
+    say("Slint", room=None)
+    client.app.state.voice_open.asked_at -= 121
+    assert room("Küche")["reason"] == "nothing_open"
+    say("Slint", room=None)
+    say("Slint")  # another wish in between
+    assert room("Küche")["reason"] == "nothing_open"
+
+
+def test_answering_needs_the_key(client):
+    assert client.post("/api/voice/room", json={"room": "Küche"}).status_code == 401
 
 
 def test_device_that_is_off(say, fake_lms, monkeypatch):

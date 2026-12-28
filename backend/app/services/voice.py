@@ -61,6 +61,45 @@ def clean_wish(text: str) -> str:
     return _LEAD_IN.sub("", text).strip() or text
 
 
+def _spoken_numbers() -> dict[str, int]:
+    """'null' … 'hundert': a speech recognition may write numbers as words."""
+    ones = ["", "ein", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun"]
+    tens = ["", "zehn", "zwanzig", "dreißig", "vierzig", "fünfzig", "sechzig", "siebzig", "achtzig", "neunzig"]
+    out = {"null": 0, "elf": 11, "zwölf": 12, "sechzehn": 16, "siebzehn": 17, "hundert": 100, "einhundert": 100, "eins": 1}
+    for i, one in enumerate(ones[1:], 1):
+        out[one] = i
+        out.setdefault(f"{one}zehn", 10 + i)
+        for t, ten in enumerate(tens[2:], 2):
+            out[f"{one}und{ten}"] = 10 * t + i
+    out.update({ten: 10 * t for t, ten in enumerate(tens) if t})
+    return out
+
+
+NUMBERS = _spoken_numbers()
+_NUMBER = r"(?P<n>\d{1,3}|" + "|".join(sorted(NUMBERS, key=len, reverse=True)) + ")"
+_LOUD = r"(?:(?:einer\s+|der\s+)?lautstärke\s+(?:von\s+|auf\s+)?)"
+_VOLUMES = [re.compile(p, re.IGNORECASE) for p in (
+    # "auf 20 % Lautstärke", "bei 20 Prozent", "mit einer Lautstärke von 20", "Lautstärke 20"
+    rf"[\s,]*(?:\b(?:und\s+)?(?:auf|bei|mit)\s+)?{_LOUD}?\b{_NUMBER}\s*(?:%|prozent\b)(?:\s*(?:der\s+)?lautstärke\b)?",
+    rf"[\s,]*(?:\b(?:und\s+)?(?:auf|bei|mit)\s+)?\b{_LOUD}{_NUMBER}\b",
+    rf"[\s,]*\b(?:auf|bei|mit)\s+{_NUMBER}\s+lautstärke\b",
+    rf"[\s,]*\b(?:auf|bei)\s+{_NUMBER}$",  # nothing says it is a volume: only at the very end
+)]
+
+
+def split_volume(text: str) -> tuple[str, int | None]:
+    """'Nick Drake in der Küche auf 20 % Lautstärke' -> ('Nick Drake in der Küche', 20)"""
+    text = text.strip().rstrip(".!? ")
+    for pattern in _VOLUMES:
+        if m := pattern.search(text):
+            word = m["n"].lower()
+            rest = " ".join(f"{text[:m.start()]} {text[m.end():]}".split())
+            if not rest and pattern is _VOLUMES[-1]:
+                break
+            return rest, min(100, int(word) if word.isdigit() else NUMBERS[word])
+    return text, None
+
+
 def split_room(text: str) -> tuple[str, str] | None:
     """'Nick Drake in der Küche' -> ('Nick Drake', 'Küche'): the end of a wish sent as one piece."""
     m = _ROOM_AT_END.match(text)

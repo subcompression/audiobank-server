@@ -12,6 +12,7 @@ Authorization: Bearer <Zugangsschlüssel>
 |---|---|
 | `artist` | Künstler, auch ein ganzer Wunsch: „was wie Nick Drake im Wohnzimmer“ |
 | `room` | Name des Players in Lyrion oder sein Anfang. Fehlt er, zählt das Ende von `artist` |
+| `volume` | 0 bis 100. Fehlt sie, zählt eine Angabe im Wunsch: „… in der Küche auf 20 %“ |
 | `play` | `false`: nur antworten, nichts abspielen (zum Ausprobieren) |
 
 Die Antwort hat immer Status 200, `ok` und in `say` einen Satz zum Vorlesen, auch wenn nichts gefunden wurde.
@@ -27,7 +28,20 @@ Nur ein falscher Schlüssel (401) und eine unvollständige Anfrage (422) sind Fe
 - Bis zu 50 Titel vom Künstler und von ähnlichen aus der Sammlung. Sie ersetzen die Warteschlange im Raum.
 - Sind weniger als drei Künstler dafür da: das TIDAL-Radio des Künstlers, ohne TIDAL seine eigenen Titel.
 - Namen werden nach Schreibung und Klang verglichen („Splint“ = Slint). Ist das Ergebnis unsicher, kommt eine Rückfrage.
-- Die Lautstärke bleibt, wie sie ist. Ausgeblendete Zonen zählen nicht.
+- Nennt der Wunsch eine Lautstärke, wird sie vor dem Start im genannten Raum eingestellt, höchstens bis zur Grenze der
+  Zone. Sonst bleibt sie, wie sie ist. Hat die Zone eine feste Lautstärke, sagt audiobank das und spielt nichts.
+- Ausgeblendete Zonen zählen nicht.
+
+## Rückfrage nach dem Raum
+
+Fehlt der Raum oder passt er nicht, fragt audiobank nach und merkt sich den Wunsch zwei Minuten lang. Die Antwort:
+
+```
+POST /api/voice/room
+{"room": "Küche"}          oder „in der Küche auf 20 %“
+```
+
+Es zählt nur der letzte Wunsch. Ist keiner offen, kommt `"reason": "nothing_open"`.
 
 ## Zugangsschlüssel
 
@@ -70,11 +84,43 @@ audiobank_play:
   headers:
     Authorization: !secret audiobank_key
   payload: "{{ {'artist': wunsch} | tojson }}"
+
+# Antwort auf „In welchem Raum soll ich das spielen?“
+audiobank_room:
+  url: "http://localhost:8000/api/voice/room"
+  method: post
+  content_type: "application/json"
+  timeout: 20
+  headers:
+    Authorization: !secret audiobank_key
+  payload: "{{ {'room': raum} | tojson }}"
 ```
 
 `automations.yaml`:
 
 ```yaml
+- id: audiobank_raum
+  alias: "audiobank: Antwort auf die Frage nach dem Raum"
+  description: >-
+    „Küche“ oder „in der Küche auf 20 %“ nach der Rückfrage. Neue Räume hier ergänzen.
+    Ohne offenen Wunsch sagt audiobank das.
+  mode: parallel
+  triggers:
+    - trigger: conversation
+      command:
+        - "[im|ins|in der|in die|in dem|auf dem] (Wohnzimmer|Küche|Bad|Badezimmer|Handy) [bitte]"
+        - "[im|ins|in der|in die|in dem|auf dem] (Wohnzimmer|Küche|Bad|Badezimmer|Handy) (auf|bei|mit|Lautstärke) {lautstaerke}"
+  conditions: []
+  actions:
+    - action: rest_command.audiobank_room
+      data:
+        raum: "{{ trigger.sentence | regex_replace('[ ,]+bitte[.!]*$', '') }}"
+      response_variable: antwort
+      continue_on_error: true
+    - set_conversation_response: >-
+        {{ antwort.content.say if antwort is defined and antwort.status == 200
+           else 'audiobank ist gerade nicht erreichbar.' }}
+
 - id: audiobank_musik_wie
   alias: "audiobank: Spiel was wie …"
   description: Schickt den Wunsch an audiobank und spricht die Antwort. Der Raum gehört ans Ende des Satzes.
@@ -97,7 +143,9 @@ audiobank_play:
 ```
 
 Der ganze Rest des Satzes geht als `wunsch` an audiobank, das den Raum am Ende selbst erkennt. Nach dem ersten
-Einrichten Home Assistant neu starten; spätere Änderungen lassen sich unter *Entwicklerwerkzeuge › YAML* neu laden.
+Einrichten Home Assistant neu starten. Spätere Änderungen lassen sich unter *Entwicklerwerkzeuge › YAML* neu laden.
+
+Die Räume, die als Antwort auf die Rückfrage gelten, stehen in `audiobank_raum`. Neue Räume dort ergänzen.
 
 Ohne Ton testen: In Assist „Spiel was wie Nick Drake“ eintippen. Die Antwort muss „In welchem Raum soll ich das
 spielen?“ heißen.

@@ -3,9 +3,12 @@
 POST /api/voice/play {"artist": "Nick Drake", "room": "Wohnzimmer"}
 Header: Authorization: Bearer <key from data/…/voice_key.txt>
 
+A volume in the wish ("in der Küche auf 20 %") is set before the music starts. When the answer asks
+for the room, POST /api/voice/room {"room": "Küche"} within two minutes plays the open wish there.
+
 The answer is always 200 with `ok` and a sentence to speak in `say`, also when nothing was found –
 a voice assistant has to say something in either case. Only a wrong key (401) and an invalid request
-(422) are errors. The volume is left alone.
+(422) are errors. Without a volume in the wish it is left alone.
 """
 
 from __future__ import annotations
@@ -13,6 +16,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
+import time
+from dataclasses import dataclass
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -20,6 +25,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 
 from app.api.mixes import MIX_ARTISTS, MIX_MIN_ARTISTS, draw_tracks, mix_artists
+from app.api.phone import is_phone
 from app.api.search import Tidal
 from app.db.models import Artist, ArtistSimilar
 from app.deps import LMS, Zones
@@ -29,12 +35,25 @@ from app.lms.tidal import TidalClient, TidalUnavailable
 from app.providers.matching import normalize
 from app.services import access_key, voice
 from app.services.artist_groups import artist_key
-from app.services.zones import ZoneSettingsService
+from app.services.zones import VolumeLockedError, ZoneSettingsService
 
 router = APIRouter(prefix="/api/voice", tags=["voice"])
 log = logging.getLogger(__name__)
 
 TIDAL_EXACT_MIN = 5  # shorter names exist on TIDAL in any spelling ("Kann")
+
+OPEN_FOR_S = 120  # how long a question back ("In welchem Raum …?") can be answered
+ASKS_ROOM = {"room_missing", "room_unknown", "room_unsure", "room_offline"}
+
+
+@dataclass(slots=True)
+class OpenWish:
+    """A wish that only lacks the room; the last one counts."""
+
+    asked_at: float
+    wish: str
+    volume: int | None
+    play: bool
 
 
 def _require_key(request: Request, authorization: Annotated[str, Header()] = "") -> None:
@@ -46,20 +65,26 @@ def _require_key(request: Request, authorization: Annotated[str, Header()] = "")
 class VoicePlayBody(BaseModel):
     artist: str = Field(min_length=1, max_length=200, description="the artist, or the whole wish")
     room: str | None = Field(None, max_length=100, description="empty: taken from the end of `artist`")
+    volume: int | None = Field(None, ge=0, le=100, description="empty: taken from the wish; else left alone")
     play: bool = Field(True, description="false: only say what would be played")
+
+
+class VoiceRoomBody(BaseModel):
+    room: str = Field(min_length=1, max_length=100, description="the answer to the question for the room")
 
 
 class VoiceAnswer(BaseModel):
     ok: bool
     say: str
     reason: Literal["artist_unsure", "artist_unknown", "no_music", "room_missing", "room_unknown",
-                    "room_unsure", "room_offline", "lyrion"] | None = None
+                    "room_unsure", "room_offline", "volume_fixed", "nothing_open", "lyrion"] | None = None
     artist: str | None = None
     room: str | None = None
     player_id: str | None = None
     source: Literal["library", "tidal"] | None = None
     artists: list[str] = []
     tracks: int = 0
+    volume: int | None = None  # set before the music started
 
 
 def _no(reason: str, say: str, **more) -> VoiceAnswer:
@@ -91,12 +116,11 @@ async def _members(session, wanted: voice.Known) -> list[Artist]:
     return list(out.values())[:MIX_ARTISTS]
 
 
-async def _find_room(body: VoicePlayBody, lms: LMSClient, zones: ZoneSettingsService) -> tuple[str, Player | VoiceAnswer]:
+async def _find_room(wish: str, room: str, lms: LMSClient, zones: ZoneSettingsService) -> tuple[str, Player | VoiceAnswer]:
     """-> (the wish without the room, the player or what to answer instead)"""
-    wish = voice.clean_wish(body.artist)
     players = [p for p in (await lms.server_status()).players if not zones.get(p.playerid).hidden]
     found: list[Player] = []
-    if room := (body.room or "").strip():
+    if room:
         found = voice.match_rooms(room, players)
         if not found:
             return wish, _no("room_unknown", f"Den Raum {room} kenne ich nicht.")
@@ -134,24 +158,57 @@ async def _tidal_radio(tidal: TidalClient, name: str, *, exact: bool = False) ->
 
 @router.post("/play", dependencies=[Depends(_require_key)])
 async def voice_play(body: VoicePlayBody, request: Request, lms: LMS, zones: Zones, tidal: Tidal) -> VoiceAnswer:
+    wish, volume = voice.split_volume(body.artist)
+    room, room_volume = voice.split_volume(body.room or "")
+    volume = next((v for v in (body.volume, room_volume, volume) if v is not None), None)
+    return await _answer(voice.clean_wish(wish), room, volume, body.play, request, lms, zones, tidal)
+
+
+@router.post("/room", dependencies=[Depends(_require_key)])
+async def voice_room(body: VoiceRoomBody, request: Request, lms: LMS, zones: Zones, tidal: Tidal) -> VoiceAnswer:
+    """The answer to a question for the room."""
+    open_wish: OpenWish | None = getattr(request.app.state, "voice_open", None)
+    if open_wish is None or time.monotonic() - open_wish.asked_at > OPEN_FOR_S:
+        return _no("nothing_open", "Gerade ist kein Musikwunsch offen. Sag zum Beispiel: Spiel was wie Nick Drake in der Küche.")
+    room, volume = voice.split_volume(body.room)
+    return await _answer(open_wish.wish, room, open_wish.volume if volume is None else volume, open_wish.play,
+                         request, lms, zones, tidal)
+
+
+async def _answer(wish: str, room: str, volume: int | None, play: bool, request: Request, lms: LMSClient,
+                  zones: ZoneSettingsService, tidal: TidalClient) -> VoiceAnswer:
     try:
-        answer = await _play(body, request, lms, zones, tidal)
+        artist, player = await _find_room(wish, room, lms, zones)
+        answer = player if isinstance(player, VoiceAnswer) else await _play(
+            artist, player, volume, play, request, lms, zones, tidal)
     except LMSError as exc:
         log.warning("voice: %s", exc)
-        answer = _no("lyrion", "Der Musikserver antwortet gerade nicht.")
-    log.info("voice: %r in %r -> %s %s", body.artist, body.room, answer.reason or answer.source, answer.artist or "")
+        artist, answer = wish, _no("lyrion", "Der Musikserver antwortet gerade nicht.")
+    asks = answer.reason in ASKS_ROOM
+    request.app.state.voice_open = OpenWish(time.monotonic(), artist, volume, play) if asks else None
+    log.info("voice: %r in %r at %s -> %s %s", wish, room, volume, answer.reason or answer.source, answer.artist or "")
     return answer
 
 
-async def _play(body: VoicePlayBody, request: Request, lms: LMSClient, zones: ZoneSettingsService,
-                tidal: TidalClient) -> VoiceAnswer:
-    wish, player = await _find_room(body, lms, zones)
-    if isinstance(player, VoiceAnswer):
-        return player
+async def _play(wish: str, player: Player, volume: int | None, play: bool, request: Request, lms: LMSClient,
+                zones: ZoneSettingsService, tidal: TidalClient) -> VoiceAnswer:
+    on_device = is_phone(player.playerid)  # its volume is not Lyrion's to set
+    target = None
+    if volume is not None and not on_device:
+        try:
+            target = await zones.target_volume(player.playerid, volume=volume, delta=None)
+        except VolumeLockedError as exc:  # it may be far louder than what was asked for: play nothing
+            return _no("volume_fixed", f"{exc}. Ich spiele deshalb nichts. Lass die Lautstärke im Satz weg.",
+                       room=player.name)
     where = voice.in_room(player.name)
     async with request.app.state.db_sessionmaker() as session:
         # the comparison takes a moment for some thousand names: not in the event loop
-        match = await asyncio.to_thread(voice.match_artist, wish, await _known_artists(session))
+        known = await _known_artists(session)
+        match = await asyncio.to_thread(voice.match_artist, wish, known)
+        if match.sure is None and (split := voice.split_room(wish)):  # "Low im Keller": a room that isn't there
+            shorter = await asyncio.to_thread(voice.match_artist, split[0], known)
+            if shorter.sure:
+                wish, match = split[0], shorter
         members: list[Artist] = []
         if match.sure:
             members = await _members(session, match.sure)
@@ -171,17 +228,27 @@ async def _play(body: VoicePlayBody, request: Request, lms: LMSClient, zones: Zo
         radio = await _tidal_radio(tidal, name) if len(members) < MIX_MIN_ARTISTS else None
 
     found = {"artist": name, "room": player.name, "player_id": player.playerid}
+    loud = "" if target is None else f" Lautstärke {target} Prozent."
+    if volume is not None and on_device:
+        loud = " Die Lautstärke stellst du am Gerät selbst ein."
+
+    async def set_volume() -> None:  # before the music, or it starts at the old volume
+        if target is not None:
+            await lms.set_volume(player.playerid, target)
+
     if radio is None:
         tracks = await draw_tracks(lms, members, random.Random(), await request.app.state.audiobooks.album_ids())
         if not tracks:
             return _no("no_music", f"Zu {name} habe ich keine Musik gefunden.", **found)
-        if body.play:
+        if play:
+            await set_volume()
             await lms.queue_control(player.playerid, "load", track_id=",".join(str(t.id) for t in tracks))
         only_own = len(members) == 1 and members[0].id in match.sure.spellings
         say = (f"Ähnliches zu {name} habe ich nicht, ich spiele Titel von {name} {where}." if only_own
                else f"Ich spiele Musik wie {name} {where}.")
-        return VoiceAnswer(ok=True, say=say, source="library", artists=[a.name for a in members],
+        return VoiceAnswer(ok=True, say=say + loud, volume=target, source="library", artists=[a.name for a in members],
                            tracks=len(tracks), **found)
-    if body.play:
+    if play:
+        await set_volume()
         await tidal.play(player.playerid, "play", url=radio[1])
-    return VoiceAnswer(ok=True, say=f"Ich spiele das TIDAL-Radio zu {name} {where}.", source="tidal", **found)
+    return VoiceAnswer(ok=True, say=f"Ich spiele das TIDAL-Radio zu {name} {where}.{loud}", volume=target, source="tidal", **found)
