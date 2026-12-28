@@ -7,6 +7,7 @@ import { GroupFader, groupName } from "./GroupVolume";
 import { Gear, Link, Lock, NavMute, NavVolume } from "./icons";
 import { attempt } from "./notify";
 import { useLevel } from "./useLevel";
+import { VolumeSlider } from "./VolumeSlider";
 import { useSheetDrag } from "./useSheetDrag";
 import { ZoneIcon, ZoneSettingsDialog } from "./ZoneSettingsDialog";
 
@@ -273,8 +274,7 @@ function ZoneFader({ id, browser, fixed, volume, muted, max }: {
         onClick={() => void attempt(() => api.mute(id, !muted))}>
         {muted ? <NavMute /> : <NavVolume />}
       </button>
-      <input type="range" min={0} max={max} value={value} aria-label="Lautstärke"
-        onChange={(e) => change(Number(e.target.value))} />
+      <VolumeSlider value={value} max={max} label="Lautstärke" onChange={change} />
       <span className="val">{value}</span>
     </div>
   );

@@ -2,6 +2,7 @@ import { api } from "../api";
 import type { SyncGroup, ZoneOverview } from "../types";
 import { Lock, NavVolume } from "./icons";
 import { useLevel } from "./useLevel";
+import { VolumeSlider } from "./VolumeSlider";
 
 /** The sync group a player belongs to (only real groups, 2+ players). */
 export function groupOf(overview: ZoneOverview | null | undefined, playerId: string | null | undefined): SyncGroup | undefined {
@@ -45,8 +46,7 @@ export function GroupFader({ overview, group }: { overview: ZoneOverview; group:
   return (
     <div className="zone-fader group-fader">
       <span className="icon-btn" aria-hidden><NavVolume /></span>
-      <input type="range" min={0} max={100} value={value} aria-label="Lautstärke der Gruppe"
-        onChange={(e) => change(Number(e.target.value))} />
+      <VolumeSlider value={value} max={100} label="Lautstärke der Gruppe" onChange={change} />
       <span className="val">{value}</span>
     </div>
   );

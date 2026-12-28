@@ -5,6 +5,7 @@ import { GroupFader, groupName, groupOf } from "./GroupVolume";
 import { Lock, NavMute, NavVolume } from "./icons";
 import { notify } from "./notify";
 import { useLevel } from "./useLevel";
+import { VolumeSlider } from "./VolumeSlider";
 
 /** Volume slider – or, for fixed zones, a lock notice instead of a control. */
 export function VolumeControl() {
@@ -50,14 +51,7 @@ function Fader({ id, volume, max, muted }: { id: string; volume: number; max: nu
       >
         {muted ? <NavMute /> : <NavVolume />}
       </button>
-      <input
-        type="range"
-        min={0}
-        max={max}
-        value={Math.min(value, max)}
-        aria-label="Lautstärke" title="Lautstärke"
-        onChange={(e) => change(Number(e.target.value))}
-      />
+      <VolumeSlider value={Math.min(value, max)} max={max} label="Lautstärke" onChange={change} />
       <span className="val">{value}</span>
     </div>
   );

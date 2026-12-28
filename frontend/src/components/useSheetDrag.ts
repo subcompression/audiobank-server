@@ -42,8 +42,8 @@ export function useSheetDrag(onClose: () => void) {
     // the whole sheet, for fingers: only when the list is at its top, so scrolling stays scrolling
     sheetProps: {
       onTouchStart: (e: TouchEvent) => {
-        // volume faders and text fields keep their own gestures
-        if ((e.target as Element).closest("input, select, textarea")) return;
+        // the point of a volume slider and text fields keep their own gestures
+        if ((e.target as Element).closest("input, select, textarea, .vol-point")) return;
         if ((sheet.current?.scrollTop ?? 0) <= 0) begin(e.touches[0].clientY);
       },
       onTouchMove: (e: TouchEvent) => {

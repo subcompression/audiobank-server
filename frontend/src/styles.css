@@ -172,6 +172,12 @@ input[type="search"], input[type="text"], input[type="password"] {
 
 input[type="range"] { width: 100%; accent-color: var(--accent); height: 44px; touch-action: pan-y; background: transparent; }
 .mini input[type="range"] { touch-action: none; } /* the bar does not scroll: a slanted finger must not end the drag */
+/* volume: only the point takes the finger, the track lets taps and scrolling through */
+.vol-slider { position: relative; flex: 1; min-width: 0; height: 44px; }
+.vol-slider input[type="range"] { display: block; margin: 0; pointer-events: none; }
+.vol-point { position: absolute; top: 0; width: 44px; height: 44px; margin-left: -22px; cursor: grab; touch-action: pan-y; -webkit-tap-highlight-color: transparent; }
+.vol-point:active { cursor: grabbing; }
+.mini .vol-point { touch-action: none; }
 
 /* ------------------------------------------------------------ cover / grid */
 
@@ -430,7 +436,6 @@ button.linklike.on { color: var(--text); font-weight: 600; }
 /* ---------- per-zone volume fader in the zone sheet */
 .zone-fader { display: flex; align-items: center; gap: var(--s3); margin: var(--s3) 0 2px; }
 .zone-fader .icon-btn svg { width: 18px; height: 18px; }
-.zone-fader input[type="range"] { flex: 1; min-width: 0; }
 .zone-fader .val { width: 3ch; text-align: right; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .zone-fader.note { margin: var(--s2) 0 0; }
 
