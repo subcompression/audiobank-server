@@ -53,6 +53,7 @@ from app.providers.http import ProviderHttp
 from app.providers.public_only import PublicOnly
 from app.services.access_key import load_or_create
 from app.services.artist_groups import ArtistGroups
+from app.services.audiobook_files import AudiobookFiles
 from app.services.audiobooks import AudiobookService
 from app.services.concerts import ConcertService
 from app.services.enrichment import EnrichmentService
@@ -144,6 +145,7 @@ def create_app(
         app.state.podcasts = podcast_service
         audiobook_service = AudiobookService(sessionmaker, lms_client)
         app.state.audiobooks = audiobook_service
+        app.state.audiobook_files = AudiobookFiles(lms_client)
 
 
         def use_token(token: str | None) -> None:  # the same token opens ListenBrainz' most played albums
@@ -185,6 +187,7 @@ def create_app(
             for task in tasks:
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await task
+            await app.state.audiobook_files.aclose()
             await audiobook_service.aclose()
             await lms_client.aclose()
             await http.aclose()

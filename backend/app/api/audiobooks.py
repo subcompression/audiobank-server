@@ -7,7 +7,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from pydantic import BaseModel, Field
 
-from app.deps import PlayerId
+from app.api.offline import cache_dir, ffmpeg_path
+from app.deps import PlayerId, SettingsDep
+from app.services.audiobook_files import AudiobookFiles, can_keep, phone_id
 from app.services.audiobooks import AudiobookService, Book
 
 router = APIRouter(tags=["audiobooks"])
@@ -62,6 +64,7 @@ async def mark_album(lms_album_id: int, body: MarkBody, service: Audiobooks) -> 
 async def audiobook(book_id: BookId, service: Audiobooks) -> dict:
     book = await _book(service, book_id)
     return service.summary(book, (await service.places()).get(book.key)) | {
+        "phone_id": phone_id(book) if can_keep(book) else None,
         "tracks": [
             {"id": t.id, "title": t.title, "disc": disc, "tracknum": t.tracknum, "duration": t.duration}
             for t, disc in zip(book.tracks, book.discs, strict=True)
@@ -77,6 +80,28 @@ class StateBody(BaseModel):
 async def set_state(book_id: BookId, body: StateBody, service: Audiobooks) -> dict:
     await service.set_finished(await _book(service, book_id), body.finished)
     return {"ok": True}
+
+
+@router.post("/api/audiobooks/{book_id}/phone")
+async def for_phone(request: Request, book_id: BookId, service: Audiobooks, settings: SettingsDep) -> dict:
+    """Make the book's file for the Android app. Asked again and again until it is ready; then the
+    answer says what the app has to know about the book."""
+    book = await _book(service, book_id)
+    if not can_keep(book):
+        raise HTTPException(422, "Hörbücher aus dem Streaming lassen sich nicht aufs Handy laden")
+    ffmpeg = ffmpeg_path(settings)
+    if ffmpeg is None:
+        raise HTTPException(503, "Dem Server fehlt ffmpeg, um das Hörbuch vorzubereiten")
+    files: AudiobookFiles = request.app.state.audiobook_files
+    job = files.prepare(book, cache_dir(settings), ffmpeg)
+    if job is not None:
+        if job.error:
+            raise HTTPException(502, job.error)
+        return {"ready": False, "done": job.done, "total": job.total}
+    elapsed, finished = await service.sync_place(book, None)
+    return {"ready": True, "episode": {
+        "id": phone_id(book), "title": book.title, "feed": book.author or "", "duration": round(book.duration),
+        "position": elapsed, "played": finished, "chapters": files.chapters(book, cache_dir(settings))}}
 
 
 class PlayBody(BaseModel):

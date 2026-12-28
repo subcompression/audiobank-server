@@ -19,6 +19,7 @@ import time
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from datetime import timedelta
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -300,6 +301,27 @@ class AudiobookService:
                     finished=True, listened_at=now_utc()))
             elif place is not None:
                 await session.delete(place)
+
+    def at(self, book: Book, seconds: float) -> tuple[int, int]:
+        """(track, second) of a place counted from the book's start."""
+        index = next((i for i in reversed(range(len(book.tracks))) if book.before(i) <= seconds), 0)
+        return index, round(seconds - book.before(index))
+
+    async def sync_place(self, book: Book, heard: tuple[int, bool, float] | None) -> tuple[int, bool]:
+        """Take over (seconds, finished, how long ago) from a phone that played the book by itself, unless
+        the book was heard elsewhere since. Returns what is true now."""
+        async with self._places_lock, self.sm() as session, session.begin():
+            place = await session.get(AudiobookPlace, book.key)
+            if heard is not None:
+                seconds, finished, age = heard
+                when = now_utc() - timedelta(seconds=min(age, 10 * 365 * 86400))
+                if place is None or when >= as_utc(place.listened_at):
+                    index, second = (0, 0) if finished else self.at(book, seconds)
+                    place = await session.merge(AudiobookPlace(
+                        book_key=book.key, track_url=book.tracks[index].url or "", track_index=index,
+                        position_s=second, finished=finished, listened_at=when))
+            index, second = self.where(book, place)
+            return round(book.before(index) + second), bool(place and place.finished)
 
     # ------------------------------------------------------------------ playing
 

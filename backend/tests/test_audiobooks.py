@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
+import subprocess
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -13,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import Settings
 from app.db.models import PlayHistory
 from app.main import create_app
-from app.services import audiobooks
+from app.services import audiobook_files, audiobooks
 from app.services.audiobooks import GENRE, bare_title, is_named, split_disc
 from app.services.user_stats import UserStatsService
 from tests.conftest import PLAYER, FakeLMS
@@ -335,3 +337,124 @@ def test_audiobooks_of_other_apps_are_recognised_by_their_reader():
     assert is_named([], "Marc-Uwe Kling, gelesen von Marc-Uwe Kling", "Die Känguru-Chroniken")
     assert is_named([], "Stephen King", "Es (Ungekürztes Hörbuch)")
     assert not is_named([], "Bread", "Baby I'm-a Want You") and not is_named([], "Low", "Hey What")
+
+
+# ------------------------------------------------------------------ on the phone
+
+FFMPEG = shutil.which("ffmpeg")
+
+
+def _on_phone(c, book_id: str) -> dict:
+    for _ in range(1000):
+        r = c.post(f"/api/audiobooks/{book_id}/phone")
+        if r.status_code != 200 or r.json()["ready"]:
+            return r.json() | {"status": r.status_code}
+        time.sleep(0.02)
+    raise AssertionError("never ready")
+
+
+@pytest.mark.skipif(FFMPEG is None, reason="needs ffmpeg")
+def test_a_book_becomes_one_file_with_chapters(app_client, lyrion, monkeypatch, tmp_path):
+    """Nine tracks of 2 s in two formats; one is a little shorter than Lyrion says."""
+    for t in lyrion.tracks:
+        t["duration"] = 2
+    sounds = {}
+    for name, args in {"mp3": ["-t", "2"], "flac": ["-t", "1.6", "-ar", "48000", "-ac", "1"]}.items():
+        f = tmp_path / f"tone.{name}"
+        subprocess.run([FFMPEG, "-loglevel", "error", "-f", "lavfi", "-i", "sine=440", *args, str(f)], check=True)
+        sounds[name] = f.read_bytes()
+
+    async def download(track_id: int) -> httpx.Response:
+        return httpx.Response(200, content=sounds["flac" if track_id == 502 else "mp3"])
+    monkeypatch.setattr(app_client.app.state.lms, "open_download", download)
+
+    book = _nice(app_client)
+    phone_id = app_client.get(f"/api/audiobooks/{book['id']}").json()["phone_id"]
+    ep = _on_phone(app_client, book["id"])["episode"]
+    assert ep["id"] == phone_id >= 10**12 and ep["title"] == "Mr. Nice" and ep["feed"] == "Alan Bangs"
+    assert [c["start"] for c in ep["chapters"]] == list(range(0, 18, 2))
+    assert ep["chapters"][3]["title"] == "CD 2 · Titel 1"
+
+    url = f"/api/podcasts/episodes/{phone_id}/audio.mp3?relay=true"  # what app 1.1 asks for
+    r = app_client.get(url)
+    assert r.status_code == 200 and r.headers["content-type"] == "audio/mp4"
+    assert app_client.get(url, headers={"Range": "bytes=100-199"}).content == r.content[100:200]
+    whole = tmp_path / "whole.m4a"
+    whole.write_bytes(r.content)
+    pcm = subprocess.run([FFMPEG, "-loglevel", "error", "-i", str(whole), "-f", "s16le", "-ar", "44100", "-ac", "2", "-"],
+                         check=True, capture_output=True).stdout
+    assert len(pcm) / 44100 / 4 == pytest.approx(18, abs=0.3)
+    assert sorted(f.suffix for f in (tmp_path / "offline-cache").iterdir()) == [".json", ".m4a"]
+
+
+@pytest.mark.skipif(FFMPEG is None, reason="needs ffmpeg")
+def test_a_book_in_one_aac_file_is_repacked_with_its_chapters(app_client, lyrion, monkeypatch, tmp_path):
+    lyrion.tracks = [t | {"duration": 4} for t in lyrion.tracks if t["id"] == 501]
+    meta = tmp_path / "meta.txt"
+    meta.write_text(";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=2500\ntitle=Vorwort\n"
+                    "[CHAPTER]\nTIMEBASE=1/1000\nSTART=2500\nEND=4000\ntitle=Eins\n")
+    src = tmp_path / "book.m4b"
+    subprocess.run([FFMPEG, "-loglevel", "error", "-f", "lavfi", "-i", "sine=440:duration=4", "-i", str(meta),
+                    "-map_metadata", "1", "-c:a", "aac", "-f", "mp4", str(src)], check=True)
+
+    async def download(track_id: int) -> httpx.Response:
+        return httpx.Response(200, content=src.read_bytes())
+    monkeypatch.setattr(app_client.app.state.lms, "open_download", download)
+    monkeypatch.setattr(audiobook_files, "_start_encoder", None)  # not needed
+    ep = _on_phone(app_client, _nice(app_client)["id"])["episode"]
+    assert ep["chapters"] == [{"start": 0, "title": "Vorwort"}, {"start": 2, "title": "Eins"}]
+    r = app_client.get(f"/api/podcasts/episodes/{ep['id']}/audio.mp3?relay=true")
+    assert r.status_code == 200 and b"ftyp" in r.content[:16]
+
+
+def test_the_place_does_not_creep_when_it_goes_back_and_forth(app_client, lyrion):
+    for t in lyrion.tracks:
+        t["duration"] = 597.63
+    book = _nice(app_client)
+    phone_id = app_client.get(f"/api/audiobooks/{book['id']}").json()["phone_id"]
+    at = 5000
+    for _ in range(5):
+        r = app_client.post("/api/podcasts/positions", json=[{"id": phone_id, "title": "Mr. Nice", "position_s": at}])
+        at = r.json()["episodes"][0]["position_s"]
+    assert at == 5000
+
+
+@pytest.mark.skipif(FFMPEG is None, reason="needs ffmpeg")
+def test_a_broken_track_is_told_and_leaves_nothing_behind(app_client, monkeypatch, tmp_path):
+    async def download(track_id: int) -> httpx.Response:
+        return httpx.Response(200, content=b"no sound")
+    monkeypatch.setattr(app_client.app.state.lms, "open_download", download)
+    assert _on_phone(app_client, _nice(app_client)["id"])["status"] == 502
+    assert list((tmp_path / "offline-cache").iterdir()) == []
+
+
+def test_streamed_books_cannot_be_kept(app_client, lyrion):
+    lyrion.tracks = [t | {"url": f"tidal://{t['id']}.flc", "remote": 1} if t["album_id"] in ("50", "51", "52") else t
+                     for t in lyrion.tracks]
+    book = _nice(app_client)
+    assert app_client.get(f"/api/audiobooks/{book['id']}").json()["phone_id"] is None
+    assert app_client.post(f"/api/audiobooks/{book['id']}/phone").status_code == 422
+
+
+def test_the_place_goes_from_the_phone_to_a_room_and_back(app_client, lyrion):
+    book = _nice(app_client)
+    phone_id = app_client.get(f"/api/audiobooks/{book['id']}").json()["phone_id"]
+
+    def sync(**heard) -> dict:
+        r = app_client.post("/api/podcasts/positions", json=[{"id": phone_id, "title": "Mr. Nice", **heard}])
+        return r.json()["episodes"][0]
+
+    assert sync() == {"id": phone_id, "position_s": 0, "played": False}
+    # heard without a connection up to 1:05:30 (5:30 into the seventh track), an hour ago
+    assert sync(position_s=3930, age_s=3600)["position_s"] == 3930
+    r = app_client.post(f"/api/players/{PLAYER}/audiobook", json={"id": book["id"]}).json()
+    assert (r["track_index"], r["position_s"]) == (6, 330)
+    _started(app_client)
+    lyrion.players[PLAYER]["time"] = 400.0
+    _check(app_client)
+    # the room was later: the phone learns its place, and older news from the phone change nothing
+    assert sync()["position_s"] == 4000
+    assert sync(position_s=100, age_s=1800)["position_s"] == 4000
+    # to the end on the phone
+    assert sync(position_s=0, played=True) == {"id": phone_id, "position_s": 0, "played": True}
+    assert _nice(app_client)["finished"]

@@ -8,8 +8,8 @@ import { More } from "../components/More";
 import { Toast, useToast } from "../components/Toast";
 import { Bookmark, Check, NextUp, Play, Plus } from "../components/icons";
 import { Chapters } from "../components/Chapters";
-import { formatBytes } from "../offline/store";
-import { openPhoneEpisodes, phoneCanKeep, playOnPhone, removeFromPhone, saveToPhone, usePhoneEpisodes } from "../phoneEpisodes";
+import { OnThisPhone, PhoneButtons } from "../components/PhoneButtons";
+import { isBook, saveToPhone } from "../phoneEpisodes";
 import { goBack, href, usePageState } from "../router";
 import { useAsync, useZone } from "../state";
 import type { PodcastEpisode, PodcastFeedItem, PodcastImport, PodcastOverview, PodcastPage, PodcastRec, PodcastSearchResult } from "../types";
@@ -195,7 +195,7 @@ function Overview({ data, actions }: { data: PodcastOverview; actions: ReturnTyp
               </>
             )}
           </section>
-          <OnThisPhone />
+          <OnThisPhone only={(e) => !isBook(e)} open="Gespeicherte Folgen öffnen" />
           <Recommendations />
           <MyFeeds feeds={data.feeds} />
         </>
@@ -461,7 +461,7 @@ function EpisodeRow({ ep, actions, showFeed, open, onToggle }: {
                 <button className="btn" onClick={() => actions.mark(ep, { played: !ep.played })}>
                   <Check /> {ep.played ? "Als ungehört markieren" : "Als gehört markieren"}
                 </button>
-                <PhoneButtons ep={ep} />
+                <PhoneButtons id={ep.id} title={ep.title} save={() => saveToPhone(ep)} />
               </>
             )}
             {showFeed && ep.feed_id !== null && <a className="btn" href={href(`/podcast/${ep.feed_id}`)}>Zum Podcast</a>}
@@ -481,56 +481,6 @@ function EpisodeRow({ ep, actions, showFeed, open, onToggle }: {
 // no lookbehind here: older iPhones cannot read a page that contains one
 const TIME_FIRST = /^([^\p{L}\d]*)((?:\d{1,2}:)?\d{1,3}:[0-5]\d)(?![\d:]| Uhr)(.*)$/u;
 const TIME_LAST = /^(.*[([])((?:\d{1,2}:)?\d{1,3}:[0-5]\d)([)\]]\s*)$/;
-
-/** In the Android app: keep the episode on the phone, for listening without a connection. */
-function PhoneButtons({ ep }: { ep: PodcastEpisode }) {
-  const kept = usePhoneEpisodes()?.find((e) => e.id === ep.id && e.title === ep.title);
-  const [msg, say] = useToast();
-  if (!phoneCanKeep() || ep.id === null) return null;
-  if (!kept) {
-    return (
-      <>
-        <button className="btn" onClick={() => saveToPhone(ep).catch((e: Error) => say(e.message))}>Aufs Handy laden</button>
-        <Toast msg={msg} />
-      </>
-    );
-  }
-  if (kept.state === "ready") {
-    return (
-      <>
-        <button className="btn" onClick={() => playOnPhone(ep.id!)}><Play /> Vom Handy abspielen</button>
-        <button className="btn" onClick={() => removeFromPhone(ep.id!)}>Vom Handy entfernen ({formatBytes(kept.bytes)})</button>
-      </>
-    );
-  }
-  if (kept.state === "error") {
-    return (
-      <>
-        <button className="btn" onClick={() => saveToPhone(ep).catch((e: Error) => say(e.message))}>Noch einmal aufs Handy laden</button>
-        <button className="btn" onClick={() => removeFromPhone(ep.id!)}>Vom Handy entfernen</button>
-        <span className="small muted" role="status">Das Laden hat nicht geklappt.</span>
-        <Toast msg={msg} />
-      </>
-    );
-  }
-  const done = kept.total > 0 ? ` ${Math.floor((kept.bytes / kept.total) * 100)} %` : "";
-  return (
-    <button className="btn" onClick={() => removeFromPhone(ep.id!)}>
-      {kept.state === "waiting" ? "Wartet auf Netz" : "Lädt aufs Handy"}{done && `:${done}`} · Abbrechen
-    </button>
-  );
-}
-
-function OnThisPhone() {
-  const kept = usePhoneEpisodes();
-  if (!kept?.length) return null;
-  return (
-    <section>
-      <h2 className="h-section">Auf diesem Handy <span className="count">{kept.length} · {formatBytes(kept.reduce((n, e) => n + e.bytes, 0))}</span></h2>
-      <button className="btn" onClick={openPhoneEpisodes}>Gespeicherte Folgen öffnen</button>
-    </section>
-  );
-}
 
 /** Show notes; the timecodes at the start or end of a line jump there. */
 function Notes({ text, onPick }: { text: string; onPick: (start: number) => void }) {

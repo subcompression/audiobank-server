@@ -127,12 +127,12 @@ async def _relay_original(lms: LMS, track_id: int) -> StreamingResponse:
                              headers=headers)
 
 
-def _cache_dir(settings: Settings) -> Path:
+def cache_dir(settings: Settings) -> Path:
     d = Path(settings.data_dir) / "offline-cache"
     d.mkdir(parents=True, exist_ok=True)
     now = time.time()
     for f in d.iterdir():  # transcodes are only needed while the phone downloads
-        if now - f.stat().st_mtime > CACHE_MAX_AGE_S:
+        if f.is_file() and now - f.stat().st_mtime > CACHE_MAX_AGE_S:
             f.unlink(missing_ok=True)
     return d
 
@@ -140,7 +140,7 @@ def _cache_dir(settings: Settings) -> Path:
 async def _compact(lms: LMS, settings: Settings, ffmpeg: str, track_id: int) -> Path:
     lock = _locks.setdefault(track_id, asyncio.Lock())
     async with lock:
-        cache = _cache_dir(settings)
+        cache = cache_dir(settings)
         out = cache / f"{track_id}.opus"
         if out.exists():
             return out

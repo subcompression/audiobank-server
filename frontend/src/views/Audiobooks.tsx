@@ -3,12 +3,14 @@ import { api, coverUrl } from "../api";
 import { AlbumCard, ArtistLinks, Row } from "../components/ArtistLink";
 import { Cover } from "../components/Cover";
 import { attempt, notify, usePlayer } from "../components/notify";
+import { OnThisPhone, PhoneButtons } from "../components/PhoneButtons";
 import { GridLoading, HeroLoading, Problem } from "../components/States";
 import { Check, NavAlbum, Play } from "../components/icons";
 import { duration } from "../format";
+import { cancelBook, isBook, saveBookToPhone, usePreparing } from "../phoneEpisodes";
 import { goBack, href } from "../router";
 import { useAsync, useZone } from "../state";
-import type { Audiobook } from "../types";
+import type { Audiobook, AudiobookDetail } from "../types";
 import { minutes } from "./Podcasts";
 
 // Audiobooks: albums with such a genre, or marked by hand on the album page. The server notes where
@@ -67,12 +69,31 @@ export function AudiobooksView() {
           </div>
         </section>
       ))}
+      <OnThisPhone only={isBook} open="Gespeicherte Hörbücher öffnen" />
       {data && (
         <p className="small muted book-hint">
           Fehlt eins? Öffne das Album und wähle unter „Mehr“ den Punkt „Als Hörbuch behandeln“.
         </p>
       )}
     </div>
+  );
+}
+
+/** The server first makes one file of the whole book, then the app downloads it. */
+function BookOnPhone({ book }: { book: AudiobookDetail }) {
+  const preparing = usePreparing(book.id);
+  if (preparing && !preparing.error) {
+    return (
+      <button className="btn" onClick={() => cancelBook(book.id)}>
+        Wird vorbereitet: {Math.floor((preparing.done / Math.max(1, preparing.total)) * 100)} % · Abbrechen
+      </button>
+    );
+  }
+  return (
+    <>
+      <PhoneButtons id={book.phone_id} title={book.title} save={() => saveBookToPhone(book)} />
+      {preparing?.error && <span className="small muted" role="status">{preparing.error}</span>}
+    </>
   );
 }
 
@@ -120,6 +141,7 @@ export function AudiobookView({ id }: { id: string }) {
           <div className="btn-row">
             <button className="btn primary" onClick={() => void play(book)}><Play /> {begun(book) ? "Weiterhören" : "Abspielen"}</button>
             {begun(book) && <button className="btn" onClick={() => void play(book, 0)}>Von vorn</button>}
+            <BookOnPhone book={book} />
             <button className="btn" onClick={() => void setFinished(!book.finished)}>
               <Check /> {book.finished ? "Als ungehört markieren" : "Als gehört markieren"}
             </button>

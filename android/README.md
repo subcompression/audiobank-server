@@ -32,6 +32,9 @@ wenn die App zu ist. Ohne Verbindung öffnet die App von selbst die Seite „Auf
 und „Vom Handy entfernen“. Bei Verbindung gleicht sie mit dem Server ab, wo du aufgehört hast; das Neuere zählt. Die Dateien
 gehören zur App: Wird sie deinstalliert, sind sie weg.
 
+Hörbücher laufen über denselben Weg, ohne neue App-Version: Der Server macht aus dem ganzen Buch eine Datei (AAC, ein Kapitel je
+Titel) und gibt ihr eine Nummer ab 1.000.000.000.000, weit über denen der Folgen (`backend/app/services/audiobook_files.py`).
+
 ## Bauen
 
 Braucht JDK 17 oder neuer, Gradle 8.14 und das Android-SDK (Plattform 35); `ANDROID_HOME` zeigt darauf.

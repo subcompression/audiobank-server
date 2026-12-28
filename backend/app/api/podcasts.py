@@ -11,9 +11,13 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, case, func, select
 
+from app.api.offline import cache_dir
 from app.db.models import PodcastEpisode, PodcastFeed
-from app.deps import PlayerId
+from app.deps import PlayerId, SettingsDep
+from app.lms.client import LMSError
 from app.providers.podcasts import ParsedEpisode, PodcastError, build_opml, is_web_url
+from app.services.audiobook_files import FIRST_PHONE_ID, AudiobookFiles, phone_id
+from app.services.audiobooks import Book
 from app.services.podcasts import PodcastService, new_since
 
 router = APIRouter(tags=["podcasts"])
@@ -320,9 +324,17 @@ async def episode_state(episode_id: int, body: EpisodeState, pods: Podcasts) -> 
 
 
 @router.api_route("/api/podcasts/episodes/{episode_id}/audio{suffix}", methods=["GET", "HEAD"])
-async def episode_audio(request: Request, episode_id: int, suffix: str, pods: Podcasts):
+async def episode_audio(request: Request, episode_id: int, suffix: str, pods: Podcasts, settings: SettingsDep):
     """The podcast's file, passed through for the Android app to keep: Android's downloads give up
-    after a few redirects, and many podcasts have more."""
+    after a few redirects, and many podcasts have more. The app asks here for audiobooks, too."""
+    if episode_id >= FIRST_PHONE_ID:
+        book = (await _phone_books(request)).get(episode_id)
+        file = AudiobookFiles.path(book, cache_dir(settings)) if book else None
+        if file is None or not file.exists():
+            raise HTTPException(404, "Dieses Hörbuch ist nicht mehr vorbereitet.")
+        for f in (file, file.with_suffix(".json")):  # a long download may pause for hours
+            f.touch()
+        return FileResponse(file, media_type="audio/mp4")
     async with request.app.state.db_sessionmaker() as session:
         ep = await session.get(PodcastEpisode, episode_id)
     if ep is None:
@@ -350,6 +362,13 @@ async def episode_audio(request: Request, episode_id: int, suffix: str, pods: Po
                              headers={k: v for k in passed if (v := upstream.headers.get(k))})
 
 
+async def _phone_books(request: Request) -> dict[int, Book]:
+    try:
+        return {phone_id(b): b for b in (await request.app.state.audiobooks.index()).books.values()}
+    except LMSError:  # the phone asks again later
+        return {}
+
+
 class PhonePosition(BaseModel):
     id: int
     title: str = Field(max_length=1024)  # an id from another server must not hit some other episode here
@@ -360,11 +379,18 @@ class PhonePosition(BaseModel):
 
 
 @router.post("/api/podcasts/positions")
-async def positions(body: Annotated[list[PhonePosition], Field(max_length=500)], pods: Podcasts) -> dict:
-    """Episodes kept on a phone: where it stopped without a connection, and what is true now.
+async def positions(request: Request, body: Annotated[list[PhonePosition], Field(max_length=500)], pods: Podcasts) -> dict:
+    """Episodes and audiobooks kept on a phone: where it stopped without a connection, and what is true now.
     Whoever listened last is right."""
     heard = {p.id: (p.position_s, p.played, p.age_s) for p in body if p.position_s is not None}
-    return {"episodes": await pods.sync_positions({p.id: p.title for p in body}, heard)}
+    episodes = await pods.sync_positions({p.id: p.title for p in body if p.id < FIRST_PHONE_ID}, heard)
+    if any(p.id >= FIRST_PHONE_ID for p in body):
+        books = await _phone_books(request)
+        for p in body:
+            if book := books.get(p.id):
+                seconds, finished = await request.app.state.audiobooks.sync_place(book, heard.get(p.id))
+                episodes.append({"id": p.id, "position_s": 0 if finished else seconds, "played": finished})
+    return {"episodes": episodes}
 
 
 class PlayBody(BaseModel):

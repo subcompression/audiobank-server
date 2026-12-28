@@ -347,6 +347,8 @@ export interface Audiobook {
 }
 
 export interface AudiobookDetail extends Audiobook {
+  /** its number in the Android app; null for streams, which cannot be kept */
+  phone_id: number | null;
   tracks: { id: number | string; title: string | null; disc: number; tracknum: number | null; duration: number | null }[];
 }
 

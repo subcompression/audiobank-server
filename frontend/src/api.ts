@@ -138,6 +138,10 @@ export const api = {
   markAudiobook: (lmsAlbumId: number, audiobook: boolean) =>
     request<{ id: string | null }>("PUT", `/api/audiobooks/album/${lmsAlbumId}`, { audiobook }),
   setAudiobookFinished: (id: string, finished: boolean) => post(`/api/audiobooks/${encodeURIComponent(id)}/state`, { finished }),
+  /** Makes the book's file for the Android app; ask again until it is ready. */
+  audiobookForPhone: (id: string) =>
+    post<{ ready: false; done: number; total: number } | { ready: true; episode: Record<string, unknown> & { id: number } }>(
+      `/api/audiobooks/${encodeURIComponent(id)}/phone`),
   playAudiobook: (zone: string, id: string, index?: number) =>
     post<{ ok: boolean; track_index: number; position_s: number }>(`/api/players/${pid(zone)}/audiobook`, { id, index: index ?? null }),
   playlists: (signal?: AbortSignal) => get<OwnPlaylist[]>("/api/playlists", signal),
