@@ -118,6 +118,17 @@ audiobank_wish:
         - "Ich (möchte|will|würde gerne) {wunsch} hören"
   conditions: []
   actions:
+    # Leiser, aus, weiter, Licht: kein Musikwunsch. Ohne das käme die Frage nach dem Raum und danach Musik.
+    - if:
+        - condition: template
+          value_template: >-
+            {{ trigger.sentence | regex_search('^(mach|leg)e? .*\\b(leiser|lauter|licht|lampen?)\\b'
+               ~ '|^mache? .*\\bmusik( (im|in der|in dem) \\S+)? aus( bitte)?( (im|in der|in dem) \\S+)?[.!]?$'
+               ~ '|^spiele? .*(\\bweiter|\\bnächste[ns]? (lied|titel|song|stück))( bitte)?[.!]?$'
+               ~ '|^ich .*\\b(nichts|keine)\\b.* hören', ignorecase=True) }}
+      then:
+        - set_conversation_response: "Das kann ich per Sprache noch nicht."
+        - stop: "Kein Musikwunsch"
     - action: rest_command.audiobank_wish
       data:
         wunsch: "{{ trigger.sentence }}"
