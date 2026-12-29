@@ -61,7 +61,7 @@ function StatsBody({ data, range }: { data: MyStats; range: string }) {
     <>
       {nothing ? (
         <p className="muted">
-          {data.source === "listenbrainz"
+          {data.source === "listenbrainz" && !data.live
             ? "Für diesen Zeitraum gibt es noch keine Zahlen. ListenBrainz berechnet sie einmal am Tag."
             : "In diesem Zeitraum hast du noch nichts gehört."}
         </p>

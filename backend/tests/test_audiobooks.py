@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import Settings
 from app.db.models import PlayHistory
 from app.main import create_app
+from app.providers.base import ProviderError
 from app.services import audiobook_files, audiobooks
 from app.services.audiobooks import GENRE, bare_title, is_named, split_disc
 from app.services.user_stats import UserStatsService
@@ -290,52 +291,50 @@ def test_books_are_recognised_in_listenbrainz_lists():
 
 def test_listenbrainz_statistics_leave_books_out(app_client, monkeypatch):
     """Reported by another app through Last.fm: out of the lists, the artists, the totals and the days."""
-    now = datetime.now(UTC)
-    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    now = datetime.now().astimezone()
+    today = min(now, now.replace(hour=0, minute=0, second=1, microsecond=0))
     credit = "Howard Marks gelesen von Alan Bangs"
 
     def listen(at, artist, album, artists):
         return {"listened_at": int(at.timestamp()), "track_metadata": {
-            "artist_name": artist, "release_name": album,
+            "artist_name": artist, "release_name": album, "track_name": "x",
             "mbid_mapping": {"artists": [{"artist_mbid": m, "artist_credit_name": n} for m, n in artists]}}}
     reader = [("hm", "Howard Marks"), ("ab", "Alan Bangs")]
     listens = [
-        listen(now + timedelta(hours=1), credit, "Mr. Nice", reader),  # not in the numbers yet
-        listen(midnight, credit, "Mr. Nice", reader), listen(midnight, credit, "Mr. Nice", reader),
-        listen(midnight, "Alan Bangs", "Nightflight", [("ab", "Alan Bangs")]),
-        listen(midnight, "Low", "Hey What", [("low", "Low")]),
-        listen(midnight - timedelta(days=800), "Low", "Hey What", [("low", "Low")]),
+        listen(today, credit, "Mr. Nice", reader), listen(today, credit, "Mr. Nice", reader),
+        listen(today, "Alan Bangs", "Nightflight", [("ab", "Alan Bangs")]),
+        listen(today, "Low", "Hey What", [("low", "Low")]),
+        listen(today - timedelta(days=800), "Low", "Hey What", [("low", "Low")]),
     ]
 
-    async def get(self, path, **params):
-        if path.endswith("/listens"):
-            return {"listens": [] if "max_ts" in params else listens}
-        if path.endswith("/listen-count"):
-            return {"count": 5}
-        if path.endswith("/listening-activity"):
-            return {"listening_activity": [{"from_ts": int(midnight.timestamp()), "listen_count": 4}],
-                    "last_updated": int(now.timestamp())}
-        if path.endswith("/artists"):
-            return {"total_artist_count": 3, "artists": [
-                {"artist_name": "Alan Bangs", "artist_mbid": "ab", "listen_count": 3},
-                {"artist_name": "Howard Marks", "artist_mbid": "hm", "listen_count": 2},
-                {"artist_name": "Low", "artist_mbid": "low", "listen_count": 1}]}
-        albums = [("Mr. Nice", credit), ("Hey What", "Low")]
-        if path.endswith("/release-groups"):
-            return {"release_groups": [{"release_group_name": t, "artist_name": a, "listen_count": 1} for t, a in albums]}
-        return {"recordings": [{"track_name": "x", "artist_name": a, "release_name": t, "listen_count": 1} for t, a in albums]}
+    async def get(self, path, *_, **params):
+        assert path.endswith("/listens")
+        return {"listens": [] if params.keys() & {"max_ts", "min_ts"} else listens}
     monkeypatch.setattr(UserStatsService, "_get", get)
     monkeypatch.setattr(app_client.app.state.user_stats, "user", "someone")
     data = app_client.get("/api/me/stats?range=this_month").json()
-    assert data["source"] == "listenbrainz"
-    assert [a["title"] for a in data["albums"]] == ["Hey What"] and [t["album"] for t in data["tracks"]] == ["Hey What"]
-    assert [(a["name"], a["listen_count"]) for a in data["artists"]] == [("Alan Bangs", 1), ("Low", 1)]
+    assert data["source"] == "listenbrainz" and data["live"]
+    assert {a["title"] for a in data["albums"]} == {t["album"] for t in data["tracks"]} == {"Nightflight", "Hey What"}
+    assert {(a["name"], a["listen_count"]) for a in data["artists"]} == {("Alan Bangs", 1), ("Low", 1)}
     assert data["total_artists"] == 2 and data["activity"]["total"] == 2
 
+    # the single listens cannot be read: ListenBrainz' own lists
+    old = {"to_ts": None}
+
+    async def lists(self, path, *_, **params):
+        if path.endswith("/listens"):
+            raise ProviderError("listenbrainz", "HTTP 500")
+        rows = [("Mr. Nice", credit), ("Hey What", "Low")]
+        return {"/artists": {"total_artist_count": 1, "artists": [{"artist_name": "Low", "listen_count": 1}]},
+                "/release-groups": {"release_groups": [{"release_group_name": t, "artist_name": a} for t, a in rows]},
+                "/recordings": {"recordings": [{"track_name": "x", "artist_name": a, "release_name": t} for t, a in rows]},
+                }.get(path[path.rindex("/"):], {}) | old
+    monkeypatch.setattr(UserStatsService, "_get", lists)
+    app_client.app.state.user_stats = UserStatsService(None, "someone")
+    data = app_client.get("/api/me/stats?range=this_month").json()
+    assert [a["title"] for a in data["albums"]] == ["Hey What"] and [t["album"] for t in data["tracks"]] == ["Hey What"]
     # a new week has begun, but ListenBrainz has only the lists of the last one
-    async def old(self, path, **params):
-        return await get(self, path, **params) | {"to_ts": int((midnight - timedelta(days=8)).timestamp())}
-    monkeypatch.setattr(UserStatsService, "_get", old)
+    old["to_ts"] = int((now - timedelta(days=8)).timestamp())
     data = app_client.get("/api/me/stats?range=this_week").json()
     assert data["artists"] == data["albums"] == data["tracks"] == [] and data["total_artists"] is None
 

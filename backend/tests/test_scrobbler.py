@@ -54,7 +54,7 @@ class Site:
     """ListenBrainz."""
 
     def __init__(self):
-        self.listens, self.requests, self.status, self.bad = [], [], 200, None
+        self.listens, self.requests, self.status, self.bad, self.page = [], [], 200, None, False
 
     def __call__(self, req: httpx.Request) -> httpx.Response:
         valid = req.headers["authorization"] == f"Token {TOKEN}"
@@ -62,6 +62,8 @@ class Site:
             return httpx.Response(200, json={"code": 200, "valid": valid, **({"user_name": "hörer"} if valid else {})})
         body = json.loads(req.content)
         self.requests.append(body)
+        if self.page:
+            return httpx.Response(200, html="<title>Verifying your browser</title>")
         if self.status != 200:
             return httpx.Response(self.status, json={})
         if any(x["track_metadata"]["track_name"] == self.bad for x in body["payload"]):
@@ -182,7 +184,10 @@ def test_failures_keep_what_waits(room, tmp_path, monkeypatch):
         room.site.status = status
         with pytest.raises(ProviderError):
             asyncio.run(room.s.send())
-    room.site.status = 401
+    room.site.status, room.site.page = 200, True  # "Verifying your browser", with status 200
+    with pytest.raises(ProviderError):
+        asyncio.run(room.s.send())
+    room.site.status, room.site.page = 401, False
     asyncio.run(room.s.send())
     assert room.s.problem == "token" and room.titles == ["Airbag"]
     again = Scrobbler(room.s.http, room.lms, Books(), str(tmp_path))  # after a restart

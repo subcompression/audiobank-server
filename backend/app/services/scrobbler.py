@@ -21,6 +21,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 from app.config import APP_NAME, APP_VERSION
 from app.lms.client import LMSClient, LMSError
 from app.lms.models import Player, Track
@@ -92,6 +94,13 @@ def listen_of(track: Track, duration: float, started: int) -> dict | None:
     if album:
         meta["release_name"] = album
     return {"listened_at": started, "track_metadata": meta}
+
+
+def _accepted(resp: httpx.Response) -> bool:
+    try:
+        return resp.json().get("status") == "ok"
+    except (ValueError, AttributeError):
+        return False
 
 
 class Scrobbler:
@@ -291,6 +300,8 @@ class Scrobbler:
             log.warning("ListenBrainz does not take a listen, dropped")
         elif resp.is_error:
             raise ProviderError(PROVIDER, f"HTTP {resp.status_code} for submit-listens")
+        elif not _accepted(resp):  # a page for browsers instead of an answer
+            raise ProviderError(PROVIDER, "no answer to submit-listens")
         else:
             meta = batch[-1]["track_metadata"]
             self.sent += len(batch)

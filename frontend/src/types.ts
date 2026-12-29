@@ -461,6 +461,8 @@ export interface MyStats {
   profile_url?: string;
   since?: string;
   listen_count_all?: number | null;
+  /** counted from the single listens just now, not by ListenBrainz once a day */
+  live?: boolean;
   total_artists?: number | null;
   last_updated?: number | null;
   activity?: StatsActivity | null;

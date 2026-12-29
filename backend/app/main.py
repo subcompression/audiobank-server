@@ -137,7 +137,7 @@ def create_app(
         app.state.enrichment = enrichment
         app.state.library_sync = library_sync
         app.state.releases = releases
-        app.state.user_stats = UserStatsService(http, settings.listenbrainz_user)
+        app.state.user_stats = UserStatsService(http, settings.listenbrainz_user, settings.data_dir)
         app.state.concerts = ConcertService(sessionmaker, http, settings, app.state.user_stats)
         app.state.app_sources = AppSources(lms_client)
         app.state.label_catalog = LabelCatalog(http, settings.data_dir)
