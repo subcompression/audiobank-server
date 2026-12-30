@@ -8,6 +8,7 @@ export type Route =
   | { name: "home" }
   | { name: "library" }
   | { name: "later" }
+  | { name: "favorites" }
   | { name: "settings" }
   | { name: "artists" }
   | { name: "playlists" }
@@ -54,6 +55,8 @@ export function parse(hash: string): Route {
       return { name: "library" };
     case "later":
       return { name: "later" };
+    case "favorites":
+      return { name: "favorites" };
     case "settings":
       return { name: "settings" };
     case "artists":

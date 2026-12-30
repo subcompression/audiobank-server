@@ -1,9 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type PointerEvent, type MouseEvent } from "react";
-import { api, coverUrl, imageUrl } from "../api";
+import { api, coverUrl, imageUrl, type HeartAlbum } from "../api";
 import { href } from "../router";
 import { useZone } from "../state";
 import { artistHref } from "./ArtistLink";
-import { Bookmark, NavPlaylist, NextUp, Play, Plus, Radio } from "./icons";
+import { Bookmark, Heart, NavPlaylist, NextUp, Play, Plus, Radio } from "./icons";
 import { useDialogFocus } from "./useDialogFocus";
 import { NOTIFY } from "./notify";
 import { usePlaylistPicker } from "./PlaylistPicker";
@@ -22,6 +22,12 @@ export type MenuTarget =
       tidalItemId?: string | null;
     }
   | { kind: "artist"; name: string; href: string };
+
+const albumRef = (t: { lmsAlbumId?: number | null; artist: string; title: string }): HeartAlbum =>
+  t.lmsAlbumId ? { lms_album_id: t.lmsAlbumId } : { artist: t.artist, title: t.title };
+
+/** Fired on window when an album or a title got or lost its heart. */
+export const HEARTS_CHANGED = "audiobank:hearts-changed";
 
 /** Fired on window when "Später hören" changed, so the home list can reload. */
 export const LATER_CHANGED = "crate:later-changed";
@@ -125,6 +131,7 @@ function MenuSheet({ target, onClose, say }: { target: MenuTarget; onClose: () =
   const { zoneId } = useZone();
   const pick = usePlaylistPicker();
   const [saved, setSaved] = useState<boolean | null>(null);
+  const [loved, setLoved] = useState<boolean | null>(null);
   const artist = target.kind === "album" ? target.artist : target.name;
 
   useEffect(() => {
@@ -136,6 +143,7 @@ function MenuSheet({ target, onClose, say }: { target: MenuTarget; onClose: () =
     if (target.kind !== "album") return;
     const ctl = new AbortController();
     api.laterStatus(target.artist, target.title, ctl.signal).then((r) => setSaved(r.saved), () => setSaved(false));
+    api.albumHeart(albumRef(target), ctl.signal).then((r) => setLoved(r.on), () => {});
     return () => ctl.abort();
   }, [target]);
 
@@ -159,6 +167,12 @@ function MenuSheet({ target, onClose, say }: { target: MenuTarget; onClose: () =
     if (target.tidalUrl || target.tidalItemId)
       return api.playTidal(zone, cmd === "load" ? "play" : cmd, { url: target.tidalUrl, item_id: target.tidalItemId ?? undefined });
     return api.playAlbumByName(zone, target.artist, target.title, cmd);
+  };
+
+  const toggleHeart = async () => {
+    if (target.kind !== "album") return;
+    await api.setAlbumHeart({ ...albumRef(target), href: target.href, image: target.cover, tidal_item_id: target.tidalItemId ?? undefined }, !loved);
+    window.dispatchEvent(new Event(HEARTS_CHANGED));
   };
 
   const toggleLater = async () => {
@@ -193,6 +207,10 @@ function MenuSheet({ target, onClose, say }: { target: MenuTarget; onClose: () =
                   `${target.title} · ${target.artist}`);
               }}><NavPlaylist />Zur Playlist hinzufügen</button>
             )}
+            <button className="action" disabled={loved === null}
+              onClick={run(loved ? "Aus den Lieblingen entfernt" : "Zu den Lieblingen hinzugefügt", toggleHeart, false)}>
+              <Heart filled={!!loved} />{loved ? "Aus den Lieblingen entfernen" : "Zu den Lieblingen"}
+            </button>
             <button className="action" disabled={saved === null}
               onClick={run(saved ? "Aus „Später hören“ entfernt" : "Zu „Später hören“ hinzugefügt", toggleLater, false)}>
               <Bookmark filled={!!saved} />{saved ? "Aus „Später hören“ entfernen" : "Später hören"}

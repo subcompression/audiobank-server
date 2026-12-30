@@ -40,7 +40,7 @@ final class Episodes {
     private static final String TAG = "audiobank";
     private static final String LIST = "episodes";
     private static final int SAVE_EVERY_MS = 5000;
-    private static final long FIRST_BOOK = 1_000_000_000_000L; // audiobooks have numbers from here on, see audiobook_files.py
+    static final long FIRST_BOOK = 1_000_000_000_000L; // audiobooks have numbers from here on, see audiobook_files.py
 
     private static Episodes instance;
 
@@ -159,7 +159,7 @@ final class Episodes {
                     String id = it.next();
                     JSONObject e = new JSONObject(list.getJSONObject(id).toString());
                     describeDownload(e, id);
-                    e.put("has_cover", cover(id).exists());
+                    e.put("has_cover", cover(id).exists()).put("cover_file", cover(id).getPath());
                     items.put(e);
                 }
             }
@@ -277,6 +277,15 @@ final class Episodes {
         return current != null;
     }
 
+    /** The episode in the player, or null. */
+    String current() {
+        return current;
+    }
+
+    String problem() {
+        return problem;
+    }
+
     int position() {
         return player != null && prepared ? player.getCurrentPosition() / 1000 : startAt;
     }
@@ -296,7 +305,7 @@ final class Episodes {
         return out;
     }
 
-    private void play(String id, int start) {
+    void play(String id, int start) {
         if (id.equals(current) && player != null) {
             if (start >= 0) seek(start);
             resume();

@@ -355,8 +355,6 @@ export interface AudiobookDetail extends Audiobook {
 export interface LmsAlbum {
   /** only in "Am häufigsten wiedergegeben": titles played from it */
   plays?: number;
-  /** only in the list by stars */
-  stars?: number | null;
   id: number;
   album: string;
   artist: string | null;
@@ -742,6 +740,13 @@ export interface OwnPlaylistItem {
 
 export interface OwnPlaylistDetail extends OwnPlaylist {
   items: OwnPlaylistItem[];
+}
+
+/** Everything with a heart, newest first. */
+export interface Favorites {
+  /** library: the album as Lyrion has it now; null when it is not in the library (then href leads to it) */
+  albums: { artist: string; title: string; href: string | null; image: string | null; library: LmsAlbum | null }[];
+  titles: { artist: string; title: string; album: string | null; image: string | null; duration: number | null; url: string; streamed: boolean }[];
 }
 
 /** What can be put into a playlist: a library track or album, a streamed title, or a TIDAL album/playlist/mix. */

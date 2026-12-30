@@ -1,4 +1,4 @@
-import type {
+import type { Favorites,
   AlbumVersions,
   Audiobook,
   AudiobookDetail,
@@ -95,7 +95,7 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
 
 const get = <T>(path: string, signal?: AbortSignal) => request<T>("GET", path, undefined, signal);
 /** Starting music can take a moment (streams above all): say so when the answer is not there at once. */
-const SLOW = /\/(queue|tidal|mix|radio|podcast|playlist|play|album)[^/]*(\/|$)/;
+const SLOW = /\/(queue|tidal|mix|radio|podcast|playlist|play|album|favorites)[^/]*(\/|$)/;
 const say = (text: string) => window.dispatchEvent(new CustomEvent("audiobank:notify", { detail: text }));
 const post = async <T = { ok: boolean }>(path: string, body?: unknown): Promise<T> => {
   let told = false;
@@ -108,6 +108,26 @@ const post = async <T = { ok: boolean }>(path: string, body?: unknown): Promise<
     if (told) say("");
   }
 };
+/** After a change of network a request may vanish without an error. For commands that may arrive twice. */
+async function twice<T>(ask: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const within = async (ms: number) => {
+    const ctrl = new AbortController();
+    const t = window.setTimeout(() => ctrl.abort(), ms);
+    try {
+      return await ask(ctrl.signal);
+    } catch (e) {
+      throw ctrl.signal.aborted ? new ApiError(0, "Audiobank ist gerade nicht erreichbar.") : e;
+    } finally {
+      window.clearTimeout(t);
+    }
+  };
+  try {
+    return await within(3000);
+  } catch (e) {
+    if ((e as ApiError).status !== 0) throw e;
+    return within(8000);
+  }
+}
 const del = <T = { ok: boolean }>(path: string) => request<T>("DELETE", path);
 const q = (params: Record<string, string | number | boolean | undefined | null>) =>
   new URLSearchParams(
@@ -117,8 +137,15 @@ const q = (params: Record<string, string | number | boolean | undefined | null>)
   ).toString();
 const pid = (id: string) => encodeURIComponent(id);
 
-/** An album to give stars to: one of the library by its Lyrion id, any other by name. */
-export type RatedAlbum = { lms_album_id: number } | { artist: string; title: string };
+/** An album for a heart: one of the library by its Lyrion id, any other by name. */
+export type HeartAlbum = { lms_album_id: number } | { artist: string; title: string };
+/** A title for a heart: a library track by its id, a streamed one by its address. */
+export type TitleRef = {
+  artist: string; title: string; lms_track_id?: number; lms_album_id?: number; url?: string; album?: string | null; image?: string | null;
+};
+
+/** What this device has heard: seconds of the stream it has open (named by when it was asked for). */
+export type Heard = { stream: number; played: number };
 
 /** Hits per kind the search asks for (the server allows no more). */
 export const SEARCH_LIMIT = 100;
@@ -127,8 +154,10 @@ export const api = {
   // zones
   zones: () => get<ZoneOverview>("/api/players"),
   status: (id: string) => get<PlayerStatus>(`/api/players/${pid(id)}/status?queue=true`),
-  transport: (id: string, action: "play" | "pause" | "resume" | "toggle" | "stop" | "next" | "previous") =>
-    post(`/api/players/${pid(id)}/transport`, { action }),
+  transport: (id: string, action: "play" | "pause" | "resume" | "toggle" | "stop" | "next" | "previous", heard?: Heard) =>
+    action === "next" || action === "previous" || action === "toggle"
+      ? post(`/api/players/${pid(id)}/transport`, { action })
+      : twice((signal) => request<{ ok: boolean }>("POST", `/api/players/${pid(id)}/transport`, { action, ...heard }, signal)),
   seek: (id: string, seconds: number) => post(`/api/players/${pid(id)}/seek`, { seconds }),
   volume: (id: string, volume: number) => post<{ ok: boolean; volume: number }>(`/api/players/${pid(id)}/volume`, { volume }),
   groupVolume: (id: string, volume: number) => post<{ ok: boolean; volume: number }>(`/api/players/${pid(id)}/group/volume`, { volume }),
@@ -177,7 +206,7 @@ export const api = {
   setHidden: (id: string, hidden: boolean) => request<ZoneSettings>("PUT", `/api/players/${pid(id)}/hidden`, { hidden }),
   joinZone: (zoneId: string, playerId: string) => post(`/api/players/${pid(zoneId)}/sync`, { player_id: playerId }),
   leaveGroup: (playerId: string) => del(`/api/players/${pid(playerId)}/sync`),
-  queueLoad: (id: string, cmd: "load" | "add" | "insert", ids: { album_id?: number; track_id?: number }) =>
+  queueLoad: (id: string, cmd: "load" | "add" | "insert", ids: { album_id?: number; track_id?: number; start?: number }) =>
     post(`/api/players/${pid(id)}/queue`, { cmd, ...ids }),
   queueJump: (id: string, index: number) => post(`/api/players/${pid(id)}/queue/jump`, { index }),
   playTidal: (id: string, cmd: "play" | "add" | "insert", target: { url?: string | null; item_id?: string }) =>
@@ -191,9 +220,16 @@ export const api = {
   artistRadio: (id: string, name: string) => post<{ ok: boolean; url: string }>(`/api/players/${pid(id)}/artist-radio`, { name }),
   collectionRadio: (id: string, name: string) =>
     post<{ ok: boolean; tracks: number }>(`/api/players/${pid(id)}/collection-radio`, { name }),
-  stars: (album: RatedAlbum, signal?: AbortSignal) => get<{ stars: number | null }>(`/api/ratings?${q({ ...album })}`, signal),
-  setStars: (album: RatedAlbum, stars: number | null) =>
-    request<{ stars: number | null }>("PUT", `/api/ratings?${q({ ...album })}`, { stars }),
+  favorites: (signal?: AbortSignal) => get<Favorites>("/api/favorites", signal),
+  albumHeart: (album: HeartAlbum, signal?: AbortSignal) => request<{ on: boolean }>("POST", "/api/favorites/album/check", album, signal),
+  setAlbumHeart: (album: HeartAlbum & { href?: string; image?: string | null; tidal_item_id?: string }, on: boolean) =>
+    request<{ on: boolean }>("PUT", "/api/favorites/album", { ...album, on }),
+  titleHearts: (titles: Pick<TitleRef, "artist" | "title" | "lms_track_id" | "lms_album_id" | "url">[], signal?: AbortSignal) =>
+    request<{ on: boolean[] }>("POST", "/api/favorites/titles/check", { titles }, signal),
+  setTitleHeart: (title: TitleRef, on: boolean) => request<{ on: boolean }>("PUT", "/api/favorites/title", { ...title, on }),
+  /** start: the titles in their order from this one; null: everything with a heart, shuffled */
+  playFavorites: (id: string, start: number | null) =>
+    post<{ ok: boolean; tracks: number }>(`/api/players/${pid(id)}/favorites`, { start }),
   autoplay: (id: string, signal?: AbortSignal) =>
     get<{ enabled: boolean; similar: boolean; provider: string | null }>(`/api/players/${pid(id)}/autoplay`, signal),
   setAutoplay: (id: string, enabled: boolean) =>

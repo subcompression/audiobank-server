@@ -25,6 +25,22 @@ In der geöffneten App wirken die Tasten immer. Bei ausgeschaltetem Bildschirm o
 gewählte Raum spielt und bis zehn Minuten danach. Dazu läuft ein Dienst mit Mediensteuerung auf dem Sperrbildschirm. Er endet,
 wenn man die App aus der Übersicht wischt. Spielt auf dem Handy selbst gerade eine andere App, regelt Android diese.
 
+## Im Auto (Android Auto)
+
+Ab Version 1.3 erscheint audiobank im Auto-Display mit vier Bereichen (mehr lässt Android Auto nicht zu): *Start* mit Weiterhören,
+zuletzt Gehörtem und Mixen, *Alben*, *Hörbücher* und *Podcasts*. *Alben* zeigt die neuesten zuerst und sortiert auch nach Künstler,
+Titel, Jahr und Häufigkeit. Die App muss
+dafür nicht geöffnet sein. Abgespielt wird immer auf dem Handy, nie auf einem Lautsprecher zu Hause, auch wenn dort zuletzt einer
+gewählt war. Was auf dem Handy liegt, läuft ohne Verbindung; alles andere braucht unterwegs die zweite Adresse. Offline-Alben
+speichert die Seite selbst, sie fehlen deshalb im Auto.
+
+Android Auto zeigt Apps, die nicht aus dem Play Store kommen, erst nach einer Freigabe auf dem Handy:
+
+1. Einstellungen › Apps › Android Auto › *Zusätzliche Einstellungen in der App*.
+2. Ganz unten zehnmal auf *Version und Berechtigungsinfo* tippen und die Entwicklereinstellungen erlauben.
+3. Oben rechts ⋮ › *Entwicklereinstellungen* › *Unbekannte Quellen* einschalten.
+4. Handy neu mit dem Auto verbinden. Fehlt das Symbol noch: *Launcher anpassen* in denselben Einstellungen.
+
 ## Podcasts ohne Netz
 
 Ab Version 1.2 merkt sich die App die Oberfläche des Servers (`Shell`) und öffnet sie ohne Verbindung unter derselben Adresse.
@@ -59,9 +75,12 @@ installiert werden, deshalb eine Kopie außerhalb des PCs aufbewahren.
 ## Aufbau
 
 - `MainActivity` – Fenster mit der Weboberfläche, Lautstärketasten in der App, Wahl der Adresse
-- `PlaybackService` – Sperrbildschirm, Tasten bei ausgeschaltetem Bildschirm, Musik auf dem Handy im Hintergrund
+- `PlaybackService` – Android Auto, Sperrbildschirm, Tasten bei ausgeschaltetem Bildschirm, Musik auf dem Handy im Hintergrund
 - `Hub` – Verbindung zum Server (`/api/players/events`), sendet Lautstärke und Tastendrücke
 - `Episodes`, `Position` – Podcast-Folgen auf dem Handy: laden, abspielen, Hörstelle abgleichen; Oberfläche in `assets/offline.html`
+- `CarMenu`, `Covers` – was das Auto-Display auflistet, und die Bilder dazu
+- `PhoneStream`, `Mp3Frames` – das Handy als Player des Servers ohne die Seite, für das Auto. Tut dasselbe wie `frontend/src/phone.ts`
+  mit derselben Kennung; solange es läuft, hält `assets/page.js` den Player der Seite still
 - `Shell` – die Oberfläche des Servers, gespeichert für die Zeit ohne Verbindung
 - `Zones`, `KeySteps` – was die Tasten regeln und wie schnell
 - `assets/page.js` – meldet der App, welcher Lautsprecher gewählt ist. Verlässt sich auf `linernotes.zone` und

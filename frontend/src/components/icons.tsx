@@ -40,6 +40,13 @@ export const Bookmark = ({ className, style, filled }: IconProps & { filled?: bo
     <path d="M6.5 3.5h11v17l-5.5-4.2-5.5 4.2z" />
   </svg>
 );
+/** A heart, outlined; filled for a favourite. */
+export const Heart = ({ className, style, filled }: IconProps & { filled?: boolean }) => (
+  <svg className={`icon-line${className ? ` ${className}` : ""}`} style={style} viewBox="0 0 24 24" aria-hidden
+    fill={filled ? "currentColor" : "none"} stroke="currentColor" strokeWidth={1.6} strokeLinejoin="round">
+    <path d="M12 20.2S3.8 15.3 3.8 9.4A4.5 4.5 0 0 1 12 6.8a4.5 4.5 0 0 1 8.2 2.6c0 5.9-8.2 10.8-8.2 10.8z" />
+  </svg>
+);
 
 // thin-line icons for the burger menu, same stroke as the magnifier
 const line = (...d: string[]) => ({ className, style }: IconProps) => (

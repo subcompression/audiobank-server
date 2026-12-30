@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
+import { heard, hush, isPhone, unhush } from "../phone";
 import { useZone } from "../state";
 import { notify } from "./notify";
 
@@ -23,7 +24,11 @@ export function useTransport() {
     if (!zoneId || !status) return;
     const before = status.mode;
     patchStatus({ mode: playing ? "pause" : "play" });
-    api.transport(zoneId, playing ? "pause" : before === "stop" ? "play" : "resume").catch((e: Error) => {
+    const here = playing && isPhone(zoneId);
+    if (here) hush();
+    else if (isPhone(zoneId)) unhush();
+    api.transport(zoneId, playing ? "pause" : before === "stop" ? "play" : "resume", here ? heard() : undefined).catch((e: Error) => {
+      if (here) return; // it is silent, and the server is told as soon as it can be reached
       patchStatus({ mode: before });
       notify(e.message);
     });

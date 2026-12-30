@@ -1,10 +1,11 @@
 import { useCallback } from "react";
 import { api, trackCover } from "../api";
-import { ArtistLinks, Row } from "../components/ArtistLink";
+import { ArtistLinks, Row, trackAlbumHref } from "../components/ArtistLink";
 import { HeroLoading, Problem } from "../components/States";
 import { Cover } from "../components/Cover";
 import { Credits, Reviews, Skeleton, SourceLine, Studios } from "../components/Editorial";
 import { reconnect, usePlayer } from "../components/notify";
+import { TitleHeart, runningTitle, useTitleHearts } from "../components/Hearts";
 import { Chapters } from "../components/Chapters";
 import { useTransport } from "../components/transport";
 import { AutoplayToggle } from "../components/Autoplay";
@@ -16,6 +17,7 @@ import type { AlbumView, Track } from "../types";
 export function NowPlaying({ onOpenZones }: { onOpenZones: () => void }) {
   const { zoneId, status, overview, connected, error } = useZone();
   const t = status?.current ?? null;
+  const hearts = useTitleHearts(t ? [runningTitle(t)] : []);
 
   if (!overview || (zoneId && !status)) {
     return connected && !error
@@ -46,9 +48,7 @@ export function NowPlaying({ onOpenZones }: { onOpenZones: () => void }) {
 
   const playing = status.mode === "play";
   const artistName = t.albumartist ?? t.artist ?? "";
-  const albumHref = t.album_id != null
-    ? href(`/album/lms/${t.album_id}`)
-    : t.album ? href("/album/by-name", { artist: artistName, title: t.album }) : null;
+  const albumHref = trackAlbumHref(t);
   const rg = replayGain(t.replay_gain);
   const rgMode = status.replay_gain_mode != null ? REPLAY_GAIN_MODES[status.replay_gain_mode] : null;
 
@@ -67,7 +67,7 @@ export function NowPlaying({ onOpenZones }: { onOpenZones: () => void }) {
       <div className="np">
         <Cover className="art" src={trackCover(t, 900)} alt={t.album ?? t.title ?? ""} />
         <div>
-          <h1 className="np-title">{t.title}</h1>
+          <div className="np-title-row"><h1 className="np-title">{t.title}</h1><TitleHeart hearts={hearts} i={0} /></div>
           <div className="np-sub">
             <ArtistLinks name={t.artist} lmsIds={t.artist_id} />
             {t.album && (

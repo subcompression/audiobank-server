@@ -121,7 +121,7 @@ final class Server {
         return request(method, url, body, READ_MS);
     }
 
-    private static String request(String method, String url, Object body, int readMs) throws IOException {
+    static String request(String method, String url, Object body, int readMs) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         try {
             c.setConnectTimeout(CONNECT_MS);

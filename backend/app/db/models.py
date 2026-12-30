@@ -429,14 +429,20 @@ class AudiobookPlace(Base):
     listened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
-class AlbumRating(Base):
-    """The listener's stars for an album, for its files and its streamed copy alike.
-    Kept by artist and title, because Lyrion's album ids change with a full rescan."""
+class Favorite(Base):
+    """A heart: an album or a title the listener likes best, for files and streamed copies alike.
+    Kept by artist and title, because Lyrion's ids change with a full rescan."""
 
-    __tablename__ = "album_ratings"
+    __tablename__ = "favorites"
 
-    album_key: Mapped[str] = mapped_column(String(1600), primary_key=True)
+    key: Mapped[str] = mapped_column(String(1600), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8))  # album | title
     artist: Mapped[str] = mapped_column(String(1024))
     title: Mapped[str] = mapped_column(String(512))
-    stars: Mapped[int] = mapped_column(Integer)  # 1 to 5
-    rated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    album: Mapped[str | None] = mapped_column(String(512))  # of a title
+    url: Mapped[str | None] = mapped_column(String(2048))  # what Lyrion plays for a title
+    href: Mapped[str | None] = mapped_column(String(1600))  # page of an album that is not in the library
+    image: Mapped[str | None] = mapped_column(String(2048))  # "cover:<id>" or an /imageproxy/… or /api/… path
+    duration: Mapped[float | None] = mapped_column(Float)
+    tracks: Mapped[list | None] = mapped_column(JSON)  # addresses of the titles of a streamed album
+    added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

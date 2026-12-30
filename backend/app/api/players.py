@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from collections.abc import AsyncIterator
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
@@ -77,6 +78,9 @@ class ZoneOverview(BaseModel):
 
 class TransportBody(BaseModel):
     action: Literal["play", "pause", "resume", "toggle", "stop", "next", "previous"]
+    # a phone that pauses itself: the stream it has open (see api/phone.py) and the seconds heard of it
+    stream: int | None = None
+    played: float | None = Field(None, ge=0)
 
 
 class SeekBody(BaseModel):
@@ -112,6 +116,7 @@ class QueueLoadBody(BaseModel):
     track_id: int | None = None
     artist_id: int | None = None
     playlist_id: int | None = None
+    start: int = Field(0, ge=0, description="cmd=load: begin with this track")
 
     @model_validator(mode="after")
     def _has_id(self):
@@ -253,7 +258,9 @@ async def put_zone_hidden(player_id: PlayerId, body: HiddenBody, zones: Zones, b
 
 
 @router.post("/{player_id}/transport")
-async def transport(player_id: PlayerId, body: TransportBody, lms: LMS) -> dict:
+async def transport(player_id: PlayerId, body: TransportBody, lms: LMS, request: Request) -> dict:
+    if body.action == "pause":
+        request.app.state.phone_clock.heard_until(player_id, body.stream, body.played)
     match body.action:
         case "play":
             await lms.play(player_id)
@@ -367,9 +374,11 @@ async def play_if_book(service: AudiobookService, player_id: str, album_id: int,
 @router.post("/{player_id}/queue")
 async def queue_load(player_id: PlayerId, body: QueueLoadBody, lms: LMS, request: Request) -> dict:
     if body.album_id and await play_if_book(request.app.state.audiobooks, player_id, body.album_id, body.cmd):
+        if body.start and body.cmd == "load":
+            await lms.queue_jump(player_id, body.start)
         return OK
-    ids = body.model_dump(exclude={"cmd"}, exclude_none=True)
-    await lms.queue_control(player_id, body.cmd, **ids)
+    ids = body.model_dump(exclude={"cmd", "start"}, exclude_none=True)
+    await lms.queue_control(player_id, body.cmd, start=body.start if body.cmd == "load" else 0, **ids)
     return OK
 
 
@@ -433,7 +442,7 @@ async def _wait_for(bus: EventBus, queue: asyncio.Queue[LMSEvent], match, timeou
     return False
 
 
-def _stream(request: Request, bus: EventBus, produce, match, event_name: str):
+def _follow(request: Request, bus: EventBus, produce, match, event_name: str) -> AsyncIterator[str]:
     async def gen():
         queue = bus.subscribe()
         last_fp: str | None = None
@@ -456,23 +465,21 @@ def _stream(request: Request, bus: EventBus, produce, match, event_name: str):
         finally:
             bus.unsubscribe(queue)
 
-    return StreamingResponse(gen(), media_type="text/event-stream", headers=SSE_HEADERS)
+    return gen()
 
 
-@router.get("/events")
-async def zone_events(request: Request, lms: LMS, zones: Zones, bus: Bus) -> StreamingResponse:
-    """Zone switcher stream: player list, power, playing state, sync groups."""
+def zone_events(request: Request, lms: LMSClient, zones: ZoneSettingsService, bus: EventBus) -> AsyncIterator[str]:
+    """`zones` for the zone switcher: player list, power, playing state, sync groups."""
 
     async def produce():
         overview = await _overview(lms, zones)
         return overview.model_dump(mode="json"), overview.model_dump_json()
 
-    return _stream(request, bus, produce, lambda e: e.kind in ZONE_EVENTS, "zones")
+    return _follow(request, bus, produce, lambda e: e.kind in ZONE_EVENTS, "zones")
 
 
-@router.get("/{player_id}/events")
-async def events(player_id: PlayerId, request: Request, lms: LMS, zones: Zones, bus: Bus) -> StreamingResponse:
-    """Now-playing stream for one player."""
+def status_events(request: Request, lms: LMSClient, zones: ZoneSettingsService, bus: EventBus, player_id: str) -> AsyncIterator[str]:
+    """`status`: what one player plays now."""
     seeks = 0
 
     async def produce():
@@ -482,8 +489,22 @@ async def events(player_id: PlayerId, request: Request, lms: LMS, zones: Zones, 
 
     def match(e: LMSEvent) -> bool:
         nonlocal seeks
-        if e.kind == "time" and e.player_id == player_id:
+        if e.kind in ("time", "phone") and e.player_id == player_id:
             seeks += 1
         return e.player_id in (player_id, None) or e.kind == "sync"
 
-    return _stream(request, bus, produce, match, "status")
+    return _follow(request, bus, produce, match, "status")
+
+
+# The two streams one by one, for the Android app; the page has everything in one, see api/live.py.
+
+
+@router.get("/events")
+async def zone_event_stream(request: Request, lms: LMS, zones: Zones, bus: Bus) -> StreamingResponse:
+    return StreamingResponse(zone_events(request, lms, zones, bus), media_type="text/event-stream", headers=SSE_HEADERS)
+
+
+@router.get("/{player_id}/events")
+async def status_event_stream(player_id: PlayerId, request: Request, lms: LMS, zones: Zones, bus: Bus) -> StreamingResponse:
+    return StreamingResponse(status_events(request, lms, zones, bus, player_id),
+                             media_type="text/event-stream", headers=SSE_HEADERS)

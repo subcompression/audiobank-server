@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from itertools import pairwise
 
+from app.api import mixes
 from app.api.library import name_variants
 from app.api.mixes import _daily_pick, _seed_pool, interleave
 from app.db.models import Artist, ArtistSimilar, PlayHistory
@@ -69,7 +71,7 @@ def test_playing_a_mix_queues_tracks_of_all_its_artists(client, fake_lms, monkey
     # the same day gives the same mix; a track on the page starts the mix there
     client.post(f"/api/players/{PLAYER}/mix", json={"seed_id": slint_id, "index": 7})
     calls = [c for p, c in fake_lms.calls if p == PLAYER]
-    assert calls[-2] == cmd and calls[-1] == ["playlist", "index", "7"]
+    assert calls[-1] == [*cmd, "play_index:7"]
 
 
 def test_daily_pick_works_without_own_files(client):
@@ -118,6 +120,53 @@ def test_daily_pick_skips_chart_names(client):
     pick = _db(client, run)
     assert pick["artist"]["name"] == "Indie Band"
     assert [i["name"] for i in pick["items"]][-1] == "Huge"
+
+
+def _streamed(c, count):
+    """`count` artists heard, each with small similar artists; "Artist 0" has by far the smallest ones."""
+    async def fill(session):
+        for n in range(count):
+            a = Artist(name=f"Artist {n}", mbid=f"00000000-0000-0000-0000-0000000001{n:02d}")
+            session.add(a)
+            await session.flush()
+            session.add_all([ArtistSimilar(artist_id=a.id, similar_name=f"Band {n}-{i}", similar_mbid=f"{n}-{i}",
+                                           match=0.9, source="lb") for i in range(6)])
+            session.add(PlayHistory(played_at=datetime.now(UTC), player_id="p", artist=a.name, title="x"))
+    _db(c, fill)
+
+    async def popularity(mbids):
+        return {m: (10 if m.startswith("0-") else 9_000, None) for m in mbids}
+    return popularity
+
+
+def _days(c, monkeypatch, popularity, count):
+    """The artist of each day, as the home page gets it; the server restarts every night."""
+    monkeypatch.setattr(c.app.state.providers.context, "cached_popularity", popularity, raising=False)
+    out = []
+    for n in range(count):
+        monkeypatch.setattr(mixes, "_today", lambda n=n: (date(2026, 12, 21) + timedelta(days=n)).isoformat())
+        c.app.state.daily_pick = {}
+        out.append(c.get("/api/mixes").json()["daily"]["artist"]["name"])
+        c.app.state.daily_pick = {}
+        assert c.get("/api/mixes").json()["daily"]["artist"]["name"] == out[-1]  # stays for the day
+    return out
+
+
+def test_daily_pick_changes_every_day(client, monkeypatch):
+    """The artist whose suggestions are furthest from the charts used to win every single day."""
+    days = _days(client, monkeypatch, _streamed(client, 12), 24)
+    assert days[0] == "Artist 0"
+    assert all(len(set(days[i:i + 11])) == 11 for i in range(14))  # ten days of rest
+    assert len(set(days)) == 12
+
+
+def test_daily_pick_alternates_with_few_artists(client, monkeypatch):
+    days = _days(client, monkeypatch, _streamed(client, 2), 6)
+    assert all(a != b for a, b in pairwise(days))
+
+
+def test_daily_pick_stays_with_a_single_artist(client, monkeypatch):
+    assert _days(client, monkeypatch, _streamed(client, 1), 3) == ["Artist 0"] * 3
 
 
 def test_interleave_and_name_variants():

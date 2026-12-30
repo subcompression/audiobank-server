@@ -6,7 +6,7 @@ function isOff(): boolean {
   return document.documentElement.dataset.light === "off";
 }
 
-/** "light off" / "light on": a plain text switch between the white page and a black one.
+/** "light off" / "light on": a plain text switch between the white page and a dark one.
  *  The choice is kept on this device; index.html applies it before the first paint. */
 export function LightToggle() {
   const [off, setOff] = useState(isOff);
@@ -19,7 +19,7 @@ export function LightToggle() {
     } catch {
       /* private mode: the switch still works until the page is closed */
     }
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", next ? "#000000" : "#ffffff");
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", next ? "#101318" : "#ffffff");
     setOff(next);
   };
   return (

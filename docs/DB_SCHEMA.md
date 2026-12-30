@@ -136,15 +136,18 @@ Verhalten pro Player, das der App gehört (nicht LMS):
 | fixed_volume | INTEGER | Zielwert bei `fixed` (z. B. 100 für WiiM → DAC → passiver Preamp) |
 | max_volume | INTEGER NULL | Obergrenze bei `variable` |
 
-### `album_ratings`
-Eigene Sterne für Alben, gelten für Dateien und TIDAL-Fassung zugleich. Sie stehen nur hier, nie in den Musikdateien.
+### `favorites`
+Herzen für Alben und Titel, gelten für Dateien und TIDAL-Fassung zugleich. Sie stehen nur hier, nie in den Musikdateien.
 
 | Spalte | Typ | Hinweis |
 |---|---|---|
-| album_key | TEXT PK | Künstler und Titel, normalisiert (Lyrions Album-ids wechseln bei einem vollen Scan) |
-| artist, title | TEXT | wie beim Bewerten angezeigt |
-| stars | INTEGER | 1 bis 5; ohne Zeile zählt ein Album in Mixen wie 3 |
-| rated_at | DATETIME | |
+| key | TEXT PK | `album:` oder `title:`, dazu Künstler und Titel normalisiert (Lyrions ids wechseln bei einem vollen Scan) |
+| kind | TEXT | `album` / `title` |
+| artist, title, album | TEXT | wie beim Setzen angezeigt |
+| url | TEXT NULL | Adresse eines Titels, damit wird er abgespielt |
+| href, image, duration | NULL | Seite, Bild und Länge für die Ansicht „Lieblinge“ |
+| tracks | JSON NULL | Adressen der Titel eines TIDAL-Albums außerhalb der Bibliothek |
+| added_at | DATETIME | |
 
 ### `app_state`
 Key/Value, z. B. `lms_lastscan` für den Library-Sync.

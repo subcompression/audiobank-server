@@ -1,7 +1,7 @@
 package de.audiobank.app;
 
 import android.content.Context;
-import android.content.Intent;
+import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
@@ -13,7 +13,11 @@ import org.json.JSONObject;
 
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -54,6 +58,11 @@ final class Hub {
     private String phoneId;
     private boolean visible;
     private boolean serviceRuns;
+    private boolean car;
+    private boolean carConnected;
+    private long reachedAt; // guarded by `reaching`
+    private String reached;
+    private final Object reaching = new Object();
 
     private JSONObject overview;
     private JSONObject status;
@@ -128,6 +137,7 @@ final class Hub {
     void setBase(String address) {
         if (java.util.Objects.equals(base, address)) return;
         base = address;
+        Covers.base = address;
         overview = null;
         status = null;
         dropVolume();
@@ -139,9 +149,24 @@ final class Hub {
     void setZone(String zone, String phone) {
         boolean other = !java.util.Objects.equals(zoneId, zone);
         if (!other && java.util.Objects.equals(phoneId, phone)) return;
+        String before = zone();
         zoneId = zone;
-        phoneId = phone;
-        if (other) {
+        if (phone != null) phoneId = phone;
+        if (other && before != null && !carConnected) car = false; // chosen by hand, and nobody is driving
+        moved(before);
+    }
+
+    /** What the lock screen, the keys and the car act on. In the car that is always this phone, whatever the page shows. */
+    private String zone() {
+        return car ? phoneId : zoneId;
+    }
+
+    boolean onThisPhone() {
+        return phoneId != null && phoneId.equals(zone());
+    }
+
+    private void moved(String before) {
+        if (!java.util.Objects.equals(before, zone())) {
             status = null;
             dropVolume();
             if (player != null) player.stop();
@@ -149,6 +174,74 @@ final class Hub {
         }
         connect();
         changed();
+    }
+
+    boolean car() {
+        return car;
+    }
+
+    /** @param connected Android Auto runs right now */
+    void setCar(boolean on, boolean connected) {
+        carConnected = connected;
+        if (car == on) return;
+        String before = zone();
+        car = on;
+        if (on) phoneId();
+        moved(before);
+    }
+
+    /** This phone's id as a player. The page makes one when it is needed there first, else it takes this one. */
+    String phoneId() {
+        if (phoneId != null) return phoneId;
+        SharedPreferences p = Server.prefs(context);
+        phoneId = pageSetting("linernotes.phone.id");
+        if (phoneId == null) phoneId = p.getString("phone_id", null);
+        if (phoneId == null) {
+            byte[] b = new byte[3];
+            new SecureRandom().nextBytes(b);
+            phoneId = Zones.PHONE_PREFIX + String.format(Locale.ROOT, "%02x:%02x:%02x", b[0], b[1], b[2]);
+            p.edit().putString("phone_id", phoneId).apply();
+        }
+        return phoneId;
+    }
+
+    String phoneName() {
+        String name = pageSetting("linernotes.phone.name");
+        return name == null ? "Handy" : name;
+    }
+
+    private String pageSetting(String key) {
+        try {
+            JSONObject s = new JSONObject(Server.prefs(context).getString(MainActivity.SETTINGS, "{}"));
+            return s.isNull(key) || s.getString(key).isEmpty() ? null : s.getString(key);
+        } catch (JSONException e) {
+            return null;
+        }
+    }
+
+    /** An address that answers, or null. Asks the server, so not on the main thread. */
+    String reach() {
+        synchronized (reaching) {
+            if (reached != null && reached.equals(base) && SystemClock.elapsedRealtime() - reachedAt < 10_000) return reached;
+            List<String> all = new ArrayList<>(Server.addresses(context));
+            String now = base;
+            if (all.remove(now)) all.add(0, now);
+            reached = Server.firstReachable(all);
+            reachedAt = SystemClock.elapsedRealtime();
+            String found = reached;
+            if (found != null) {
+                Covers.base = found;
+                main.post(() -> setBase(found));
+            }
+            return found;
+        }
+    }
+
+    /** The network changed: what answered a moment ago may be out of reach. */
+    void forgetReached() {
+        synchronized (reaching) {
+            reached = null;
+        }
     }
 
     void setOffline(boolean playing, String title, String artist, String album) {
@@ -166,7 +259,7 @@ final class Hub {
     }
 
     Zones.Target target() {
-        return Zones.target(overview, zoneId, phoneId);
+        return Zones.target(overview, zone(), phoneId);
     }
 
     /** The volume to show: what was just asked for, else what the server says. */
@@ -193,7 +286,7 @@ final class Hub {
     private void startServiceIfNeeded() {
         if (serviceRuns || !visible || !playing()) return;
         try {
-            context.startForegroundService(new Intent(context, PlaybackService.class));
+            context.startForegroundService(PlaybackService.start(context));
         } catch (IllegalStateException e) {
             Log.i(TAG, "service not started, the app is no longer in front"); // comes again with the next look
         }
@@ -202,18 +295,20 @@ final class Hub {
     // ------------------------------------------------------------ live connection
 
     private void connect() {
-        if (base == null || !(visible || serviceRuns)) {
+        if (base == null || !(visible || serviceRuns || car)) {
             stop();
             return;
         }
         if (zones == null) {
-            zones = new Follower(base + "/api/players/events", "zones", data -> {
+            zones = follow(base + "/api/players/events", (event, data) -> {
+                if (!event.equals("zones")) return;
                 overview = data;
                 changed();
             });
         }
-        if (player == null && zoneId != null) {
-            player = new Follower(base + "/api/players/" + encode(zoneId) + "/events", "status", data -> {
+        if (player == null && zone() != null) {
+            player = follow(base + "/api/players/" + encode(zone()) + "/events", (event, data) -> {
+                if (!event.equals("status")) return;
                 status = data;
                 statusAt = SystemClock.elapsedRealtime();
                 changed();
@@ -228,24 +323,27 @@ final class Hub {
         player = null;
     }
 
-    private interface OnData {
-        void data(JSONObject o);
+    interface OnData {
+        void data(String event, JSONObject o);
+    }
+
+    /** The answers come on the main thread. */
+    Follower follow(String url, OnData on) {
+        return new Follower(url, on);
     }
 
     /** One event stream on its own thread; comes back by itself after an interruption. */
-    private final class Follower implements Runnable {
+    final class Follower implements Runnable {
         private final String url;
-        private final String event;
         private final OnData on;
         private volatile boolean stopped;
         private volatile HttpURLConnection connection;
         private final Thread thread;
 
-        Follower(String url, String event, OnData on) {
+        private Follower(String url, OnData on) {
             this.url = url;
-            this.event = event;
             this.on = on;
-            thread = new Thread(this, "follow-" + event);
+            thread = new Thread(this, "follow");
             thread.start();
         }
 
@@ -266,11 +364,10 @@ final class Hub {
                     connection = c;
                     try {
                         Server.follow(c, () -> !stopped, (name, data) -> {
-                            if (!event.equals(name)) return;
                             try {
                                 JSONObject o = new JSONObject(data);
                                 main.post(() -> {
-                                    if (!stopped) on.data(o);
+                                    if (!stopped) on.data(name, o);
                                 });
                             } catch (JSONException e) {
                                 Log.w(TAG, "unreadable event", e);
@@ -280,7 +377,7 @@ final class Hub {
                         c.disconnect();
                     }
                 } catch (Exception e) {
-                    if (!stopped) Log.i(TAG, event + ": " + e);
+                    if (!stopped) Log.i(TAG, url + ": " + e);
                 }
                 if (stopped) return;
                 wait = SystemClock.elapsedRealtime() - began > 30_000 ? 1000 : Math.min(15_000, wait * 2);
@@ -403,7 +500,7 @@ final class Hub {
 
     private void post(String path, String key, Object value) {
         String server = base;
-        String zone = zoneId;
+        String zone = zone();
         if (server == null || zone == null) return;
         sending.acquire(10_000);
         sender.execute(() -> {

@@ -1,11 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
+import { follow as followLive, onLive, onLiveState, reopen, silence } from "./live";
 import { isGonePhone, isPhone, phoneWanted, usePhoneState } from "./phone";
 import { openedWithoutServer } from "./offline/start";
 import type { PlayerStatus, ZoneOverview } from "./types";
 
 // One app-wide state: the zone overview (zone switcher) and the status of the selected zone,
-// both pushed by the backend via Server-Sent Events.
+// both pushed by the backend via Server-Sent Events (live.ts).
 
 const ZONE_KEY = "linernotes.zone";
 
@@ -26,36 +27,6 @@ interface ZoneState {
 
 const Ctx = createContext<ZoneState | null>(null);
 
-function useEventSource<T>(url: string | null, event: string, onData: (data: T) => void, onState: (ok: boolean) => void) {
-  const cb = useRef(onData);
-  cb.current = onData;
-  const st = useRef(onState);
-  st.current = onState;
-  useEffect(() => {
-    if (!url) return;
-    let es: EventSource;
-    const open = () => {
-      es = new EventSource(url);
-      es.addEventListener(event, (e) => {
-        st.current(true);
-        cb.current(JSON.parse((e as MessageEvent).data) as T);
-      });
-      es.addEventListener("error", () => st.current(false)); // browser reconnects by itself
-    };
-    open();
-    // the browser may keep a page you left in memory, connections included: let go of them
-    const leave = () => es.close();
-    const back = (e: PageTransitionEvent) => e.persisted && open();
-    window.addEventListener("pagehide", leave);
-    window.addEventListener("pageshow", back);
-    return () => {
-      es.close();
-      window.removeEventListener("pagehide", leave);
-      window.removeEventListener("pageshow", back);
-    };
-  }, [url, event]);
-}
-
 /** How closely this window follows the players. Every open stream holds one of the six connections the
  *  browser allows to the server, across all its windows. So only the window in use keeps streams open;
  *  one that is merely visible asks now and then, a hidden one not at all. */
@@ -65,6 +36,7 @@ const POLL_MS = 5000;
 // Is the server there? A network that swallows everything (on the road without Tailscale) reports no error for
 // minutes, so when the streams are silent the page asks for a sign of life itself.
 const QUIET_MS = 5000;
+const HANGS_MS = 15000; // the server answers, but the stream is dead: left over from another network
 const ANSWER_MS = 4000;
 const AWAY_MS = 6000; // a short interruption does not change the page
 async function answers(): Promise<boolean> {
@@ -106,8 +78,7 @@ export function ZoneProvider({ children }: { children: ReactNode }) {
   const [zoneId, setZoneIdState] = useState<string | null>(() => localStorage.getItem(ZONE_KEY));
   const [status, setStatus] = useState<PlayerStatus | null>(null);
   const [receivedAt, setReceivedAt] = useState(0);
-  const [zonesOk, setZonesOk] = useState(true);
-  const [statusOk, setStatusOk] = useState(true);
+  const [liveOk, setLiveOk] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [away, setAway] = useState(openedWithoutServer);
   const heard = useRef(0); // when the server last gave a sign of life
@@ -132,16 +103,16 @@ export function ZoneProvider({ children }: { children: ReactNode }) {
     let timer = 0;
     let silentSince = 0;
     const look = async () => {
-      if (away || !zonesOk || Date.now() - heard.current > QUIET_MS) {
+      if (away || !liveOk || Date.now() - heard.current > QUIET_MS) {
         const asked = Date.now();
         const ok = await answers();
         if (stop) return;
         if (ok) {
           heard.current = Date.now();
           silentSince = 0;
+          if (!away && silence() > HANGS_MS) reopen();
           if (away) {
-            setZonesOk(true);
-            setStatusOk(true);
+            setLiveOk(true);
             setAway(false);
           }
         } else {
@@ -156,7 +127,7 @@ export function ZoneProvider({ children }: { children: ReactNode }) {
       stop = true;
       window.clearTimeout(timer);
     };
-  }, [attention, away, zonesOk]);
+  }, [attention, away, liveOk]);
 
   useEffect(() => {
     if (follow !== "poll") return;
@@ -166,16 +137,15 @@ export function ZoneProvider({ children }: { children: ReactNode }) {
         const zones = await api.zones();
         if (stop) return;
         setOverview(zones);
-        setZonesOk(true);
+        setLiveOk(true);
         if (zoneId) {
           const s = await api.status(zoneId);
           if (stop) return;
           setStatus(s);
           setReceivedAt(Date.now());
-          setStatusOk(true);
         }
       } catch {
-        if (!stop) setZonesOk(false);
+        if (!stop) setLiveOk(false);
       }
     };
     void ask();
@@ -186,11 +156,26 @@ export function ZoneProvider({ children }: { children: ReactNode }) {
     };
   }, [follow, zoneId]);
 
-  useEventSource<ZoneOverview>(follow === "live" ? "/api/players/events" : null, "zones", (data) => {
-    heard.current = Date.now();
-    setOverview(data);
-    setError(null);
-  }, setZonesOk);
+  useEffect(() => {
+    const ends = [
+      onLiveState(setLiveOk),
+      onLive<ZoneOverview>("zones", (data) => {
+        heard.current = Date.now();
+        setOverview(data);
+        setError(null);
+      }),
+      onLive<PlayerStatus>("status", (data) => {
+        heard.current = Date.now();
+        setStatus(data);
+        setReceivedAt(Date.now());
+      }),
+    ];
+    return () => ends.forEach((end) => end());
+  }, []);
+  useEffect(() => {
+    const live = follow === "live";
+    followLive({ zones: live, zone: live ? zoneId : null });
+  }, [follow, zoneId]);
 
   // pick a zone automatically: remembered one, else a playing one, else the first connected one
   useEffect(() => {
@@ -209,17 +194,6 @@ export function ZoneProvider({ children }: { children: ReactNode }) {
       setZoneId(pick.playerid);
     }
   }, [overview, zoneId, setZoneId, phone]);
-
-  useEventSource<PlayerStatus>(
-    zoneId && follow === "live" ? `/api/players/${encodeURIComponent(zoneId)}/events` : null,
-    "status",
-    (data) => {
-      heard.current = Date.now();
-      setStatus(data);
-      setReceivedAt(Date.now());
-    },
-    setStatusOk,
-  );
 
   // a fallback fetch so the first paint does not wait for the stream
   useEffect(() => {
@@ -245,8 +219,8 @@ export function ZoneProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<ZoneState>(
-    () => ({ overview, zoneId, setZoneId, status, receivedAt, connected: zonesOk && statusOk && !away, away, error, patchStatus }),
-    [overview, zoneId, setZoneId, status, receivedAt, zonesOk, statusOk, away, error, patchStatus],
+    () => ({ overview, zoneId, setZoneId, status, receivedAt, connected: liveOk && !away, away, error, patchStatus }),
+    [overview, zoneId, setZoneId, status, receivedAt, liveOk, away, error, patchStatus],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
@@ -259,9 +233,10 @@ export function useZone(): ZoneState {
 
 /** Current play position, interpolated between server pushes. */
 export function usePosition(): number {
-  const { status, receivedAt } = useZone();
+  const { status, receivedAt, zoneId } = useZone();
   const [, tick] = useState(0);
-  const playing = status?.mode === "play";
+  const phone = usePhoneState();
+  const playing = status?.mode === "play" && !(isPhone(zoneId) && phone === "connecting"); // no sound yet
   useEffect(() => {
     if (!playing) return;
     const t = setInterval(() => tick((n) => n + 1), 500);

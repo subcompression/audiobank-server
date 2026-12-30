@@ -2,7 +2,9 @@
 // LMS then lists the device as a player; the app controls it like every other zone.
 // Browsers only start audio after a user gesture: after a reload the first tap anywhere reconnects.
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { api, type Heard } from "./api";
+import { follow, onLive, reopen } from "./live";
 
 const ID_KEY = "linernotes.phone.id";
 const NAME_KEY = "linernotes.phone.name";
@@ -15,11 +17,13 @@ let state: PhoneState = "off";
 let audio: HTMLAudioElement | null = null;
 let retry = 0;
 let retryTimer: number | undefined;
-let follow: EventSource | null = null;
 let attempt = 0; // counts connections, so a replaced one cannot report its end as a failure
 let wantsSound = false; // LMS plays this zone, so the stream has to move
+let hushed = false; // paused here by a tap, whether or not the server has heard of it
 let movedAt = 0;
 let lastTime = 0;
+let stream = 0; // the one that is open, named by when it was asked for
+let heardBefore: Heard | undefined; // of the last one that made a sound
 let watchdog: number | undefined;
 const listeners = new Set<() => void>();
 
@@ -83,14 +87,27 @@ export function isBrowserZone(playerId: string | null | undefined, model?: strin
   return !!playerId && (playerId.startsWith(PHONE_PREFIX) || model === "http");
 }
 
+/** What has been heard of the open stream. The server cannot know: some of it may be stuck on the way. */
+export function heard(): Heard | undefined {
+  if (stream && audio?.currentTime) heardBefore = { stream, played: Math.round(audio.currentTime * 100) / 100 };
+  return heardBefore;
+}
+
 function streamUrl(): string {
-  const q = new URLSearchParams({ name: phoneName(), t: String(Date.now()) });
+  const before = heard();
+  stream = Math.max(Date.now(), stream + 1);
+  const q = new URLSearchParams({ name: phoneName(), t: String(stream) });
+  if (before) {
+    q.set("after", String(before.stream));
+    q.set("played", String(before.played));
+  }
   return `/api/phone/${encodeURIComponent(phoneId())}/stream?${q}`;
 }
 
 function scheduleReconnect() {
   if (localStorage.getItem(ON_KEY) !== "1") return;
   window.clearTimeout(retryTimer);
+  if (hushed) return set("connecting"); // no sound wanted: the next tap on play connects
   const delay = Math.min(30000, 1000 * 2 ** retry++);
   set("connecting");
   retryTimer = window.setTimeout(() => void connect(), delay);
@@ -115,8 +132,7 @@ function watch() {
   const limit = state === "on" ? STALL_MS : state === "connecting" ? Math.min(30000, CONNECT_MS * Math.max(1, rescues)) : Infinity;
   if (!wantsSound || Date.now() - movedAt <= limit) return;
   rescues++;
-  follow?.close(); // hangs just the same
-  follow = null;
+  reopen(); // hangs just the same
   void connect();
 }
 
@@ -125,6 +141,7 @@ export async function connect(): Promise<void> {
   const mine = ++attempt;
   localStorage.setItem(ON_KEY, "1");
   window.clearTimeout(retryTimer);
+  retryTimer = undefined;
   if (!audio) {
     audio = new Audio();
     audio.preload = "none";
@@ -134,7 +151,7 @@ export async function connect(): Promise<void> {
     audio.addEventListener("ended", scheduleReconnect);
   }
   set("connecting");
-  followPlayer();
+  follow({ phone: phoneId() });
   audio.src = streamUrl();
   lastTime = 0;
   movedAt = Date.now();
@@ -152,38 +169,60 @@ export async function disconnect(): Promise<void> {
   localStorage.removeItem(ON_KEY);
   attempt++;
   window.clearTimeout(retryTimer);
+  retryTimer = undefined;
   window.clearInterval(watchdog);
   watchdog = undefined;
-  follow?.close();
-  follow = null;
+  follow({ phone: null });
   if (audio) {
     audio.pause();
     audio.removeAttribute("src");
     audio.load();
+    stream = 0;
+    heardBefore = undefined;
   }
   set("off");
   await fetch(`/api/phone/${encodeURIComponent(phoneId())}/forget`, { method: "POST" }).catch(() => undefined);
 }
 
-/** Follow LMS at once (whoever gave the command) instead of playing out what is still buffered:
- *  pause and resume the audio, and open the stream anew after a seek, a skip or another album. */
-function followPlayer() {
-  if (follow) return;
-  follow = new EventSource(`/api/phone/${encodeURIComponent(phoneId())}/events`);
-  follow.addEventListener("cut", () => {
-    if (state === "on" || state === "connecting") void connect();
-  });
-  follow.addEventListener("mode", (e) => {
-    const mode = (JSON.parse((e as MessageEvent).data) as { mode?: string }).mode;
-    wantsSound = mode === "play";
-    if (!audio || !audio.src) return;
-    if ((mode === "pause" || mode === "stop") && !audio.paused) audio.pause();
-    else if (mode === "play" && audio.paused && (state === "on" || state === "connecting")) {
-      audio.play().catch((err: Error) => {
-        if (err.name !== "AbortError") set(err.name === "NotAllowedError" ? "needs-tap" : "error");
-      });
-    }
-  });
+// Follow LMS at once (whoever gave the command) instead of playing out what is still buffered:
+// pause and resume the audio, and open the stream anew after a seek, a skip or another album.
+onLive("cut", () => {
+  if (!phoneActive()) return;
+  hushed = false; // somebody chose music
+  retry = 0;
+  void connect();
+});
+onLive<{ mode?: string }>("mode", ({ mode }) => {
+  wantsSound = mode === "play";
+  if (mode !== "play") hushed = false; // it has arrived
+  if (!audio || !audio.src || state === "off") return;
+  if (hushed) { // the pause got lost on its way: the music must not start again by itself
+    void api.transport(phoneId(), "pause", heard()).catch(() => undefined);
+    return;
+  }
+  if ((mode === "pause" || mode === "stop") && !audio.paused) audio.pause();
+  else if (mode === "play" && retryTimer !== undefined) {
+    retry = 0; // the connection was lost meanwhile: do not wait for the next attempt
+    void connect();
+  } else if (mode === "play" && audio.paused && phoneActive()) {
+    audio.play().catch((err: Error) => {
+      if (err.name !== "AbortError") set(err.name === "NotAllowedError" ? "needs-tap" : "error");
+    });
+  }
+});
+
+/** A tap on pause silences this device at once; the server hears of it on its own way, if need be later. */
+export function hush() {
+  if (!phoneActive() || !audio) return;
+  hushed = true;
+  audio.pause();
+}
+
+/** A tap on play. If the pause never reached the server, it has nothing to resume: go on from here. */
+export function unhush() {
+  if (!hushed) return;
+  hushed = false;
+  if (wantsSound) void connect();
 }
 
 /** On app start: if the zone was on, try to resume (works when the browser allows it, else needs a tap). */
@@ -196,4 +235,19 @@ export function usePhoneState(): PhoneState {
     (l) => { listeners.add(l); return () => listeners.delete(l); },
     () => state,
   );
+}
+
+/** The sound for this device is on its way for longer than a moment. */
+export function usePhoneWaits(): boolean {
+  const connecting = usePhoneState() === "connecting";
+  const [waits, setWaits] = useState(false);
+  useEffect(() => {
+    if (!connecting) return;
+    const t = window.setTimeout(() => setWaits(true), 700); // every skip connects anew, usually at once
+    return () => {
+      window.clearTimeout(t);
+      setWaits(false);
+    };
+  }, [connecting]);
+  return connecting && waits;
 }

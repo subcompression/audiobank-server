@@ -39,7 +39,6 @@ class GroupedAlbum(Album):
     source: str = "local"
     group_key: str | None = None
     versions: list[AlbumVersion] = Field(default_factory=list)
-    stars: int | None = None  # only in the list by stars
 
 READ_ONLY_COMMANDS = frozenset(
     {
@@ -97,22 +96,12 @@ async def albums(
     groups: Groups,
     artist_id: int | None = None,
     q: str | None = Query(None, max_length=200),
-    sort: Literal["artistalbum", "album", "yearalbum", "yearartistalbum", "new", "random", "rated", "unrated"] = "artistalbum",
+    sort: Literal["artistalbum", "album", "yearalbum", "yearartistalbum", "new", "random"] = "artistalbum",
     start: int = Query(0, ge=0),
     limit: int = Query(100, le=500),
     group: bool = Query(True, description="files and streamed copies of one album as one entry with `versions`"),
     desc: bool = Query(False, description="the same order backwards (Lyrion itself only sorts one way)"),
 ):
-    if sort in ("rated", "unrated"):  # the app's own stars, unknown to Lyrion; the whole library, no audiobooks
-        books = await request.app.state.audiobooks.album_ids()
-        ratings = request.app.state.ratings
-        rows = await ratings.rated() if sort == "rated" else [(a, None) for a in await ratings.unrated()]
-        rows = [r for r in rows if r[0].id not in books]
-        if desc:
-            rows.reverse()
-        rows = rows[start:start + limit]
-        stars = {a.id: s for a, s in rows}
-        return [a | {"stars": stars[a["id"]]} for a in group_albums([a for a, _ in rows])]
     if artist_id is not None and not q:
         found = await artist_albums(lms, groups, artist_id, sort)
         if desc:

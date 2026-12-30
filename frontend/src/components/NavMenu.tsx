@@ -3,7 +3,7 @@ import { api } from "../api";
 import { href, type Route } from "../router";
 import { useAsync, useZone } from "../state";
 import {
-  Bookmark, Close, Gear, Menu, NavAlbum, NavArtist, NavBook, NavDiscover, NavHome, NavNow, NavOffline, NavPlaylist, NavPodcast, NavRadio,
+  Bookmark, Close, Gear, Heart, Menu, NavAlbum, NavArtist, NavBook, NavDiscover, NavHome, NavNow, NavOffline, NavPlaylist, NavPodcast, NavRadio,
   NavStream, Plus, Search,
 } from "./icons";
 import { PLAYLISTS_CHANGED } from "./PlaylistPicker";
@@ -25,6 +25,7 @@ function mainItems(stream: boolean): Item[] {
 }
 
 const LIBRARY: Item[] = [
+  { href: "#/favorites", label: "Lieblinge", icon: Heart, active: (r) => r === "favorites" },
   { href: "#/library", label: "Alben", icon: NavAlbum, active: (r) => r === "library" || r === "label" },
   { href: "#/artists", label: "Künstler", icon: NavArtist,
     active: (r) => r === "artists" || r === "artist" || r === "artist-lms" || r === "artist-name" },

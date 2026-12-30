@@ -100,6 +100,7 @@ Im Browser (Handy, Tablet, Laptop – egal welches Gerät im LAN):
 |---|---|
 | `GET /api/health` | DB, LMS-Erreichbarkeit/Version, Provider-Konfiguration |
 | `GET /api/players` · `GET /api/players/events` (SSE) | Zonen, Sync-Gruppen, Zonen-Einstellungen |
+| `GET /api/live?zones=&zone=&phone=` (SSE) | Alles, was die Oberfläche laufend verfolgt, in einem einzigen Strom (mehrere bremsen in Chrome den Ton auf dem Handy) |
 | `GET /api/players/{id}/status` · `…/events` (SSE) | Now Playing inkl. Signalpfad, ReplayGain, `volume_fixed` |
 | `PUT /api/players/{id}/settings` | **Feste Lautstärke** (`fixed`) oder Max-Volume (`variable`) |
 | `POST /api/players/{id}/transport\|seek\|volume\|mute\|power\|sync\|queue…` | Steuerung |
@@ -132,10 +133,11 @@ Player-ID aus `GET /api/players` nehmen, dann in `/docs` bei `PUT /api/players/{
 3. `GET /api/tidal/status` muss `"status": "ok"` liefern. Sonst steht im `detail`, was fehlt (`not_installed`, `not_configured`, `no_player`).
 4. Für Hi-Res: im Plugin Qualität *Lossless/HiRes* wählen (Standard *High* = AAC).
 
-### Sterne für Alben
+### Lieblinge
 
-Auf der Albumseite gibst du 1 bis 5 Sterne. Mixe und Sprachbefehle spielen Alben mit 4 und 5 Sternen öfter, mit 2 selten und mit 1 nie.
-Die Bibliothek lässt sich nach Sternen sortieren. Die Sterne stehen nur in der Datenbank von audiobank, nie in den Musikdateien.
+Ein Herz an Alben und Titeln markiert, was dir besonders gefällt. Tagesmixe (ab dem nächsten Tag), das Radio aus der eigenen Sammlung
+und Musikwünsche per Sprache spielen Musik mit Herz öfter. Unter „Lieblinge“ stehen alle Herzen und lassen sich gemischt abspielen.
+Sie stehen nur in der Datenbank von audiobank, nie in den Musikdateien.
 
 ### Konzerte
 
@@ -147,7 +149,8 @@ Zusätzlich möglich: MusicBrainz (`CONTACT`) und der eigene Songkick-Kalender (
 
 ## App aufs Handy
 
-**Android-App:** eigene App mit Lautstärketasten für den gewählten Lautsprecher, auch über einfaches HTTP und Tailscale. Installieren und Bauen: [android/README.md](android/README.md).
+**Android-App:** eigene App mit Lautstärketasten für den gewählten Lautsprecher, auch über einfaches HTTP und Tailscale, und mit Android Auto fürs Auto. Die APK liegt unter
+[Releases](https://github.com/subcompression/audiobank-server/releases) (`app-v…`). Installieren und Bauen: [android/README.md](android/README.md).
 
 ### Als Web-App (PWA)
 

@@ -1,6 +1,7 @@
 package de.audiobank.app;
 
 import android.app.Activity;
+import android.app.SearchManager;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -17,6 +18,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.provider.MediaStore;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -49,6 +51,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -56,7 +59,7 @@ import java.util.concurrent.Executors;
 public final class MainActivity extends Activity implements Hub.Listener {
     private static final String TAG = "audiobank";
     private static final String ACTION_SERVER = "de.audiobank.app.SERVER";
-    private static final String SETTINGS = "page_settings";
+    static final String SETTINGS = "page_settings";
     private static final int PICK_FILE = 1;
     private static final int ASK_SERVER = 2;
 
@@ -73,6 +76,7 @@ public final class MainActivity extends Activity implements Hub.Listener {
     private Hub hub;
     private Episodes episodes;
     private Shell shell;
+    private volatile String address; // of the page; the hub may have moved on in the car
     private volatile boolean fromShell; // the page comes from this phone, the server was not there
     private Button stored;
     private volatile boolean offlineOpen; // offline.html instead of the server's page
@@ -108,6 +112,7 @@ public final class MainActivity extends Activity implements Hub.Listener {
         addProblem();
         addVolumeBox();
         hub.add(this);
+        PlaybackService.pageHold = on -> web.evaluateJavascript("window.__audiobankApp?.hold?.(" + on + ")", null);
         PlaybackService.pageAction = action ->
                 web.evaluateJavascript("window.__audiobankApp?.action?.(" + JSONObject.quote(action) + ")", null);
 
@@ -121,6 +126,7 @@ public final class MainActivity extends Activity implements Hub.Listener {
         };
         getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(network);
 
+        if (state == null) playWish(getIntent());
         if (Server.addresses(this).isEmpty() || ACTION_SERVER.equals(getIntent().getAction())) askServer();
         else findServer();
     }
@@ -128,7 +134,18 @@ public final class MainActivity extends Activity implements Hub.Listener {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        playWish(intent);
         if (ACTION_SERVER.equals(intent.getAction())) askServer();
+    }
+
+    private void playWish(Intent intent) {
+        if (!MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH.equals(intent.getAction()) || Server.addresses(this).isEmpty()) return;
+        if ((intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+        Intent wish = PlaybackService.start(this).putExtra(PlaybackService.WISH, Objects.toString(intent.getStringExtra(SearchManager.QUERY), ""));
+        for (String key : new String[] {MediaStore.EXTRA_MEDIA_ARTIST, MediaStore.EXTRA_MEDIA_ALBUM}) {
+            wish.putExtra(key, intent.getStringExtra(key));
+        }
+        startForegroundService(wish);
     }
 
     @Override
@@ -161,6 +178,7 @@ public final class MainActivity extends Activity implements Hub.Listener {
     protected void onDestroy() {
         getSystemService(ConnectivityManager.class).unregisterNetworkCallback(network);
         PlaybackService.pageAction = null;
+        PlaybackService.pageHold = null;
         pageSilent();
         hub.remove(this);
         main.removeCallbacksAndMessages(null);
@@ -232,25 +250,25 @@ public final class MainActivity extends Activity implements Hub.Listener {
     private void findServer() {
         List<String> all = Server.addresses(this);
         if (all.isEmpty()) return;
-        String current = hub.base();
+        String current = address;
         if (loaded && all.remove(current)) all.add(0, current);
         background.execute(() -> {
             String found = Server.firstReachable(new ArrayList<>(all));
             main.post(() -> {
                 if (isDestroyed()) return;
                 if (found != null && !offlineOpen) episodes.sync();
+                if (found != null && (offlineOpen || found.equals(address))) hub.setBase(found);
                 if (offlineOpen) {
-                    if (found != null && !found.equals(hub.base())) hub.setBase(found);
                     if (found != null) episodes.sync();
                     reachable = found != null;
                     if (reachable && !offlineByHand && !episodes.owns()) closeOffline();
                 } else if (found == null) {
                     if (!loaded && !(loading && fromShell)) unreachable();
-                } else if (loading && found.equals(hub.base())) {
+                } else if (loading && found.equals(address)) {
                     showProblem(false); // already on its way
                 } else if (loaded && hub.offlinePlaying && !episodes.owns()) {
                     // the page plays an album from this phone: another address can wait
-                } else if (!loaded || !found.equals(hub.base())) {
+                } else if (!loaded || !found.equals(address)) {
                     open(found, false);
                 }
             });
@@ -273,7 +291,7 @@ public final class MainActivity extends Activity implements Hub.Listener {
 
     /** What the server shows now is kept for later. */
     private void keepShell() {
-        String base = hub.base();
+        String base = address;
         background.execute(() -> {
             try {
                 shell.refresh(path -> Shell.http(base + path));
@@ -311,7 +329,8 @@ public final class MainActivity extends Activity implements Hub.Listener {
     }
 
     private void open(String address, boolean stored) {
-        hub.setBase(address);
+        this.address = address;
+        if (!stored || !hub.car()) hub.setBase(address); // in the car it knows better than an address that did not answer
         fromShell = stored;
         failed = false;
         loaded = false;
@@ -386,7 +405,7 @@ public final class MainActivity extends Activity implements Hub.Listener {
     }
 
     private boolean ours(Uri uri) {
-        String base = hub.base();
+        String base = address;
         if (base == null) return false;
         Uri b = Uri.parse(base);
         return b.getScheme().equals(uri.getScheme()) && b.getEncodedAuthority().equalsIgnoreCase(uri.getEncodedAuthority());
@@ -487,7 +506,7 @@ public final class MainActivity extends Activity implements Hub.Listener {
         }
         // only another address needs the settings of the last one
         SharedPreferences p = Server.prefs(this);
-        boolean other = !hub.base().equals(p.getString("page_address", hub.base()));
+        boolean other = !address.equals(p.getString("page_address", address));
         web.evaluateJavascript(pageScript.replace("__CARRY__", other ? p.getString(SETTINGS, "null") : "null"), null);
     }
 
@@ -495,13 +514,25 @@ public final class MainActivity extends Activity implements Hub.Listener {
     private final class Bridge {
         @JavascriptInterface
         public void carried() {
-            main.post(() -> Server.prefs(MainActivity.this).edit().putString("page_address", hub.base()).apply());
+            main.post(() -> Server.prefs(MainActivity.this).edit().putString("page_address", address).apply());
         }
 
         /** This version leaves showing what plays from this phone to the page (offline.html is for the time before it has one). */
         @JavascriptInterface
         public boolean inPage() {
             return true;
+        }
+
+        /** The car plays through this app itself: the page's own player keeps quiet. */
+        @JavascriptInterface
+        public boolean streams() {
+            return PhoneStream.active;
+        }
+
+        /** This phone's id as a player, if the car needed one before the page. */
+        @JavascriptInterface
+        public String phoneId() {
+            return Server.prefs(MainActivity.this).getString("phone_id", "");
         }
 
         /** The page is this phone's copy, because no server answered. */
@@ -564,7 +595,7 @@ public final class MainActivity extends Activity implements Hub.Listener {
         if (o.has("settings")) {
             JSONObject s = o.getJSONObject("settings");
             for (Iterator<String> it = s.keys(); it.hasNext(); ) if (s.isNull(it.next())) it.remove();
-            Server.prefs(this).edit().putString(SETTINGS, s.toString()).putString("page_address", hub.base()).apply();
+            Server.prefs(this).edit().putString(SETTINGS, s.toString()).putString("page_address", address).apply();
             hub.setZone(s.has("linernotes.zone") ? s.getString("linernotes.zone") : null,
                     s.has("linernotes.phone.id") ? s.getString("linernotes.phone.id") : null);
         }

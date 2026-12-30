@@ -69,7 +69,7 @@ POST /api/voice/wish
 - **Stimmungen sind geschätzt.** Die Sammlung kennt keine. audiobank leitet sie aus den Musikrichtungen der Künstler ab
   (Tabelle `MOODS` in `services/wishes.py`): ruhig, entspannt, fröhlich, melancholisch, energisch, tanzbar, düster.
   Beurteilt wird der Künstler, nicht der einzelne Titel. Künstler ohne Tags kommen dabei nicht vor.
-- Bis zu 50 Titel von höchstens zwölf Künstlern, jedes Mal neu gemischt. Sterne zählen wie in den Mixes. Keine Hörbücher.
+- Bis zu 50 Titel von höchstens zwölf Künstlern, jedes Mal neu gemischt. Musik mit Herz kommt öfter. Keine Hörbücher.
 
 ### Sprachmodell einrichten
 

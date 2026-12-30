@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True, slots=True)
 class LMSEvent:
     player_id: str | None
     command: tuple[str, ...]
+    at: float = field(default_factory=time.monotonic, compare=False)
 
     @property
     def kind(self) -> str:

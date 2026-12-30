@@ -7,6 +7,7 @@ import { Cover } from "../components/Cover";
 import { ArtistImg } from "../components/ArtistImg";
 import { Bookmark, NavPlaylist, NextUp, Play, Plus } from "../components/icons";
 import { AddToPlaylistButton, PLAYLISTS_CHANGED, usePlaylistPicker } from "../components/PlaylistPicker";
+import { TitleHeart, libraryTitle, streamedTitle, useTitleHearts } from "../components/Hearts";
 import { duration } from "../format";
 import { href } from "../router";
 import { useAsync, useZone } from "../state";
@@ -76,6 +77,7 @@ export function StreamMixView(p: { itemId: string; url: string; title: string; s
     }
   };
   const tracks = (data?.items ?? []).filter((i) => i.type === "audio");
+  const hearts = useTitleHearts(tracks.map((t) => streamedTitle(t)));
   const names = p.subtitle.split(",").map((s) => s.trim()).filter(Boolean);
 
   return (
@@ -116,7 +118,7 @@ export function StreamMixView(p: { itemId: string; url: string; title: string; s
         {error && !data && <Problem error={error} retry={reload} />}
         {loading && !data && <ListLoading />}
         <ul className="list">
-          {tracks.map((t) => (
+          {tracks.map((t, i) => (
             <li key={t.item_id}>
               <Row onActivate={() => act("play", { url: t.url, item_id: t.item_id })}>
                 <span className="thumb"><Cover src={imageUrl(t.image, 100)} alt="" /></span>
@@ -125,6 +127,7 @@ export function StreamMixView(p: { itemId: string; url: string; title: string; s
                   {t.subtitle && <div className="su"><ArtistLinks name={t.subtitle} /></div>}
                 </span>
                 <span className="r" />
+                <TitleHeart hearts={hearts} i={i} />
                 {t.url && /^tidal:\/\/\d+\.\w+$/.test(t.url) && (
                   <AddToPlaylistButton label={t.title} item={{ url: t.url, title: t.title, artist: t.subtitle, image: t.image }} />
                 )}
@@ -140,6 +143,7 @@ export function StreamMixView(p: { itemId: string; url: string; title: string; s
 export function MixView({ seedId }: { seedId: number }) {
   const { zoneId, status } = useZone();
   const { data: mix, error, loading, reload } = useAsync((s) => api.mix(seedId, s), [seedId], `mix-${seedId}`);
+  const hearts = useTitleHearts((mix?.tracks ?? []).map(libraryTitle));
 
   if (loading && !mix) return <HeroLoading />;
   if (!mix) return <div className="page"><Problem error={error ?? ""} retry={reload} /></div>;
@@ -204,6 +208,7 @@ export function MixView({ seedId }: { seedId: number }) {
                   </div>
                 </span>
                 <span className="r">{duration(t.duration)}</span>
+                <TitleHeart hearts={hearts} i={i} />
                 {typeof t.id === "number" && <AddToPlaylistButton item={{ lms_track_id: t.id }} label={t.title ?? ""} />}
               </Row>
             </li>

@@ -5,7 +5,7 @@ from __future__ import annotations
 import itertools
 import logging
 from collections import Counter, defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, Literal
 
 import httpx
@@ -56,6 +56,7 @@ class LMSClient:
         self._ids = itertools.count(1)
         # corrects a status in place before anyone sees it (see services/phone_player.py)
         self.adjust_status: Callable[[str, PlayerStatus], None] | None = None
+        self.after_pause: Callable[[str], Awaitable[None]] | None = None  # see PhoneClock.insist_on_pause
 
     async def aclose(self) -> None:
         await self._http.aclose()
@@ -178,6 +179,8 @@ class LMSClient:
     async def pause(self, player_id: str, paused: bool | None = None) -> None:
         """paused=None toggles."""
         await self.request(player_id, ["pause"] if paused is None else ["pause", int(paused)])
+        if paused and self.after_pause:
+            await self.after_pause(player_id)
 
     async def stop(self, player_id: str) -> None:
         await self.request(player_id, ["stop"])
@@ -200,13 +203,15 @@ class LMSClient:
 
     # ----------------------------------------------------------------- queue
 
-    async def queue_control(self, player_id: str, cmd: QueueCmd, **ids: int | str) -> None:
-        """playlistcontrol cmd:load|add|insert album_id:/track_id:/artist_id:/playlist_id:/folder_id:"""
+    async def queue_control(self, player_id: str, cmd: QueueCmd, start: int = 0, **ids: int | str) -> None:
+        """playlistcontrol cmd:load|add|insert album_id:/track_id:/artist_id:/playlist_id:/folder_id:
+        `start`: a load begins with that track. Never load and then jump: the player would start the first
+        track and have it taken away within milliseconds."""
         allowed = {"album_id", "track_id", "artist_id", "playlist_id", "folder_id", "genre_id"}
         args = [f"{k}:{v}" for k, v in ids.items() if k in allowed and v is not None]
         if not args:
             raise ValueError("queue_control needs at least one id")
-        await self.request(player_id, ["playlistcontrol", f"cmd:{cmd}", *args])
+        await self.request(player_id, ["playlistcontrol", f"cmd:{cmd}", *args, *([f"play_index:{start}"] if start else [])])
 
     async def queue_jump(self, player_id: str, index: int) -> None:
         await self.request(player_id, ["playlist", "index", index])

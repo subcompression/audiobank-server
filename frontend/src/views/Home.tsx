@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from "react";
 import { GridLoading, Problem, Reserve, Waiting } from "../components/States";
 import { api, coverUrl, imageUrl, trackCover } from "../api";
-import { AlbumCard, ArtistLinks, artistHref } from "../components/ArtistLink";
+import { AlbumCard, ArtistLinks, artistHref, trackAlbumHref } from "../components/ArtistLink";
 import { lmsAlbumMenu, LATER_CHANGED } from "../components/ActionMenu";
 import { Cover } from "../components/Cover";
 import { ArtistImg } from "../components/ArtistImg";
@@ -167,14 +167,20 @@ export function HomeView() {
   );
 }
 
-/** First card of "Wiedergegeben": what the selected zone is playing or was paused at. */
+/** First card of "Wiedergegeben": what the selected zone is playing or was paused at.
+ *  Leads to the album (podcast: its page) like the cards next to it; only radio has none and opens "Läuft gerade". */
 function ContinueCard() {
-  const { status } = useZone();
+  const { zoneId, status } = useZone();
   const t = status?.current;
+  const remote = t?.source === "remote" ? t.url : null;
+  const { data: ep } = useAsync((s) => (zoneId && remote ? api.podcastPlaying(zoneId, s) : Promise.resolve(null)), [zoneId, remote]);
   if (!t || !status || status.mode === "stop") return null;
   const left = Math.max(0, status.playlist_tracks - (status.playlist_cur_index ?? 0) - 1);
+  const podcast = remote && ep
+    ? ep.feed_id !== null ? href(`/podcast/${ep.feed_id}`) : ep.feed_url ? href("/podcast", { url: ep.feed_url }) : null
+    : null;
   return (
-    <a className="card continue-card" href="#/">
+    <a className="card continue-card" href={podcast ?? trackAlbumHref(t) ?? "#/"}>
       <Cover src={trackCover(t, 300)} alt="" />
       <div className="t">{t.title}</div>
       <div className="s">{t.artist ?? t.album ?? ""}</div>

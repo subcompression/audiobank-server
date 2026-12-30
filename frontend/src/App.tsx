@@ -4,6 +4,7 @@ import { reconnect } from "./components/notify";
 import { PlayerBar } from "./components/PlayerBar";
 import { ActionMenuProvider } from "./components/ActionMenu";
 import { PlaylistPickerProvider } from "./components/PlaylistPicker";
+import { FavoritesView } from "./views/Favorites";
 import { PlaylistView, PlaylistsView } from "./views/Playlists";
 import { NavMenu } from "./components/NavMenu";
 import { OfflinePlayerBar, PhonePlayerBar } from "./components/OfflinePlayerBar";
@@ -140,6 +141,8 @@ function view(route: Route, openZones: () => void) {
         subtitle={route.subtitle} image={route.image} kind={route.kind} />;
     case "later":
       return <LaterView />;
+    case "favorites":
+      return <FavoritesView />;
     case "settings":
       return <SettingsView />;
     case "artists":

@@ -5,17 +5,17 @@ import { api, coverUrl, imageUrl } from "../api";
 import { ArtistLinks, Row } from "../components/ArtistLink";
 import { Cover } from "../components/Cover";
 import { CreditPeople, FileCredits, Reviews, SourceLine, Studios } from "../components/Editorial";
-import { Check, NavBook, NavPlaylist, NextUp, Play, Plus } from "../components/icons";
+import { Check, NavBook, NavNow, NavPlaylist, NextUp, Play, Plus } from "../components/icons";
 import { duration } from "../format";
 import { href, usePageState } from "../router";
 import { useAsync, useEditorialPolling, useZone } from "../state";
-import type { AlbumView, TidalItem, Track } from "../types";
+import type { AlbumView, PlayerStatus, TidalItem, Track } from "../types";
 import { MyListens } from "../components/MyListens";
 import { SOURCE_NAMES } from "../components/VersionBadge";
 import { AudiobookView } from "./Audiobooks";
 import { labelHref } from "./Label";
 import { OfflineButton } from "../components/OfflineButton";
-import { Stars } from "../components/Stars";
+import { AlbumHeart, TitleHeart, libraryTitle, streamedTitle, useTitleHearts } from "../components/Hearts";
 import { LaterButton } from "../components/LaterButton";
 import { AddToPlaylistButton, usePlaylistPicker } from "../components/PlaylistPicker";
 
@@ -144,6 +144,10 @@ function AlbumPage({ editorial, deps, lmsAlbumId, tidal: tidalProp }: Props) {
   const tabs = TABS.filter((t) => t.id !== "info" || searching || album.reviews.length > 0 || album.studios.length > 0);
   const shown = tabs.some((t) => t.id === tab) ? tab : "tracks";
   const canPlay = libId != null || !!tidal;
+  const heart = (
+    <AlbumHeart lmsAlbumId={versionsOf} artist={tidal?.artist || album.artist_credit || ""} title={tidal?.title || album.title}
+      tidalItemId={tidal?.itemId} image={imageUrl(tidal?.image, 300) ?? rgCover} />
+  );
 
   return (
     <div className="page">
@@ -168,16 +172,17 @@ function AlbumPage({ editorial, deps, lmsAlbumId, tidal: tidalProp }: Props) {
             {album.catalog_number && <span>{album.catalog_number}</span>}
             {tracks.data?.length ? <span>{tracks.data.length} Titel</span> : null}
           </div>
-          <Stars artist={tidal?.artist || album.artist_credit || ""} title={tidal?.title || album.title} lmsAlbumId={versionsOf} />
           <MyListens listens={album.my_listens} what="dieses Album" ofWhat="Alben" />
           {versionsOf != null && <VersionPicker lmsAlbumId={versionsOf} current={fromTidal ? "tidal-search" : libId} />}
           {canPlay && (
             <div className="btn-row">
               <button className="btn primary" onClick={() => act("load")}><Play /> Album abspielen</button>
               <button className="btn" aria-expanded={more} onClick={() => setMore(!more)}>{more ? "Weniger" : "Mehr"}</button>
+              {heart}
             </div>
           )}
           {(more || !canPlay) && <div className="btn-row">
+            {!canPlay && heart}
             {canPlay && (
               <>
                 <button className="btn" onClick={() => act("insert")}><NextUp /> Als Nächstes spielen</button>
@@ -224,7 +229,7 @@ function AlbumPage({ editorial, deps, lmsAlbumId, tidal: tidalProp }: Props) {
             : <TrackList tracks={tracks.data} albumId={libId} />)}
           {fromTidal && tidalTracks.error && !tidalTracks.data && <Problem error={tidalTracks.error} retry={tidalTracks.reload} />}
           {lookup.error && <Problem error={lookup.error} retry={lookup.reload} />}
-          {fromTidal && <TidalTrackList items={tidalTracks.data} loading={tidalTracks.loading} />}
+          {fromTidal && <TidalTrackList items={tidalTracks.data} loading={tidalTracks.loading} album={tidal?.title || album.title} />}
           {needsLookup && lookup.loading && !found && <ListLoading />}
           {needsLookup && !lookup.loading && lookup.data && !found && (
             <p className="small muted">Weder in deiner Bibliothek noch bei TIDAL gefunden.</p>
@@ -268,26 +273,47 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
 
+/** The number in tidal://123.flc: the same title may come with another file ending. */
+const tidalTrack = (url: string | null | undefined) => /^tidal:\/\/(\d+)\.\w+$/.exec(url ?? "")?.[1];
+
+/** Is this the title the chosen speaker is at? TIDAL titles outside the library are only known by their address. */
+function isCurrent(status: PlayerStatus | null, track: { id?: Track["id"]; url: string | null }): boolean {
+  const now = status?.current;
+  if (!now || status.mode === "stop") return false;
+  if (track.id != null && track.id === now.id) return true;
+  const tidal = tidalTrack(track.url);
+  return tidal != null && tidal === tidalTrack(now.url);
+}
+
+/** The number of a title; the running one carries the "Jetzt läuft" sign instead. */
+function TrackNumber({ n, current, paused }: { n: number; current: boolean; paused: boolean }) {
+  if (!current) return <span className="n">{n}</span>;
+  const label = paused ? "Angehalten" : "Läuft gerade";
+  return <span className="n" role="img" aria-label={label} title={label}><NavNow /></span>;
+}
+
 function TrackList({ tracks, albumId }: { tracks: Track[] | null; albumId: number }) {
   const { status } = useZone();
   const player = usePlayer();
+  const hearts = useTitleHearts((tracks ?? []).map(libraryTitle));
   if (!tracks) return <ListLoading />;
   if (!tracks.length) return null;
   const discs = new Set(tracks.map((t) => t.disc ?? 1)).size > 1;
-  const playingId = status?.current?.id;
+  const paused = status?.mode === "pause";
   const play = (index: number) => player(async (zone) => {
-    await api.queueLoad(zone, "load", { album_id: albumId });
-    if (index > 0) await api.queueJump(zone, index);
+    await api.queueLoad(zone, "load", { album_id: albumId, start: index });
   });
   return (
     <section>
       <ul className="list">
-        {tracks.map((t, i) => (
+        {tracks.map((t, i) => {
+          const current = isCurrent(status, t);
+          return (
           <Fragment key={String(t.id)}>
           {discs && (i === 0 || (t.disc ?? 1) !== (tracks[i - 1].disc ?? 1)) && <li className="disc">CD {t.disc ?? 1}</li>}
           <li>
-            <Row className={t.id === playingId ? "current" : ""} onActivate={() => play(i)}>
-              <span className="n">{t.tracknum ?? i + 1}</span>
+            <Row className={current ? "current" : ""} onActivate={() => play(i)}>
+              <TrackNumber n={t.tracknum ?? i + 1} current={current} paused={paused} />
               <span className="main">
                 <div className="ti">{t.title}</div>
                 {t.artist && t.artist !== t.albumartist && (
@@ -295,40 +321,48 @@ function TrackList({ tracks, albumId }: { tracks: Track[] | null; albumId: numbe
                 )}
               </span>
               <span className="r">{duration(t.duration)}</span>
+              <TitleHeart hearts={hearts} i={i} />
               {typeof t.id === "number" && <AddToPlaylistButton item={{ lms_track_id: t.id }} label={t.title ?? ""} />}
             </Row>
           </li>
           </Fragment>
-        ))}
+          );
+        })}
       </ul>
     </section>
   );
 }
 
-function TidalTrackList({ items, loading }: { items: TidalItem[] | null; loading: boolean }) {
+function TidalTrackList({ items, loading, album }: { items: TidalItem[] | null; loading: boolean; album: string }) {
+  const { status } = useZone();
   const player = usePlayer();
-  if (loading && !items) return <ListLoading />;
   const tracks = (items ?? []).filter((i) => i.type === "audio");
+  const hearts = useTitleHearts(tracks.map((t) => streamedTitle(t, album)));
+  if (loading && !items) return <ListLoading />;
   if (!tracks.length) return null;
   return (
     <section>
       <ul className="list">
-        {tracks.map((t, i) => (
+        {tracks.map((t, i) => {
+          const current = isCurrent(status, t);
+          return (
           <li key={t.item_id}>
-            <Row onActivate={() => player((zone) => api.playTidal(zone, "play", { url: t.url, item_id: t.item_id }))}>
-              <span className="n">{i + 1}</span>
+            <Row className={current ? "current" : ""} onActivate={() => player((zone) => api.playTidal(zone, "play", { url: t.url, item_id: t.item_id }))}>
+              <TrackNumber n={i + 1} current={current} paused={status?.mode === "pause"} />
               <span className="main">
                 <div className="ti">{t.title}{t.explicit && <span className="muted"> · Explicit</span>}</div>
                 {t.subtitle && <div className="su"><ArtistLinks name={t.subtitle} /></div>}
               </span>
               <span className="r" />
+              <TitleHeart hearts={hearts} i={i} />
               {t.url && /^tidal:\/\/\d+\.\w+$/.test(t.url) && (
                 <AddToPlaylistButton label={t.title}
                   item={{ url: t.url, title: t.title, artist: t.subtitle, image: t.image }} />
               )}
             </Row>
           </li>
-        ))}
+          );
+        })}
       </ul>
     </section>
   );

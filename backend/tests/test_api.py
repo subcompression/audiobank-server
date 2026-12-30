@@ -81,6 +81,9 @@ def test_sync_and_queue(client, fake_lms):
     client.post(f"/api/players/{PLAYER}/queue", json={"cmd": "add", "album_id": 77})
     assert fake_lms.calls[-1] == (PLAYER, ["playlistcontrol", "cmd:add", "album_id:77"])
     assert client.post(f"/api/players/{PLAYER}/queue", json={"cmd": "load"}).status_code == 422
+    # a title tapped in an album: Lyrion begins right there instead of starting the first one before
+    client.post(f"/api/players/{PLAYER}/queue", json={"album_id": 77, "start": 9})
+    assert fake_lms.calls[-1] == (PLAYER, ["playlistcontrol", "cmd:load", "album_id:77", "play_index:9"])
 
 
 def test_search(client):

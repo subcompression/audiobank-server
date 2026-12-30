@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode } from "react";
 import { href } from "../router";
 import { useLongPress, type MenuTarget } from "./ActionMenu";
+import type { Track } from "../types";
 
 /** Link target for an artist: internal id > LMS contributor id > plain name. */
 export function artistHref(a: { id?: number | null; lmsId?: number | string | null; name: string; mbid?: string | null }): string {
@@ -8,6 +9,12 @@ export function artistHref(a: { id?: number | null; lmsId?: number | string | nu
   const lms = a.lmsId != null ? String(a.lmsId).trim() : "";
   if (/^\d+$/.test(lms)) return href(`/artist/lms/${lms}`);
   return href("/artist/by-name", { name: a.name, mbid: a.mbid });
+}
+
+/** Album page of a playing track: Lyrion album id, else by name (TIDAL and other streams); null without an album. */
+export function trackAlbumHref(t: Track): string | null {
+  if (t.album_id != null) return href(`/album/lms/${t.album_id}`);
+  return t.album ? href("/album/by-name", { artist: t.albumartist ?? t.artist ?? "", title: t.album }) : null;
 }
 
 /**

@@ -329,7 +329,7 @@ async def _play(wish: str, player: Player, volume: int | None, play: bool, reque
     found = {"artist": name, "room": player.name, "player_id": player.playerid}
     if radio is None:
         tracks = await draw_tracks(lms, members, random.Random(), await request.app.state.audiobooks.album_ids(),
-                                   await request.app.state.ratings.by_album())
+                                   await request.app.state.favorites.hearts())
         if not tracks:
             return _no("no_music", f"Zu {name} habe ich keine Musik gefunden.", **found)
         if play:
@@ -547,7 +547,7 @@ async def _play_choice(wish: wishes.Wish, artist: voice.Known | None, place: Pla
             what = wishes.described(wish)
         members = [a for c in picked if (a := await session.get(Artist, c.id))]
     tracks = await draw_tracks(lms, members, random.Random(), await request.app.state.audiobooks.album_ids(),
-                               await request.app.state.ratings.by_album(), only=only) if members else []
+                               await request.app.state.favorites.hearts(), only=only) if members else []
     if not tracks:
         return _no("nothing_fits", f"Ich habe {what} verstanden, finde dazu aber nichts in deiner Sammlung.", understood=what, **room)
     if play:

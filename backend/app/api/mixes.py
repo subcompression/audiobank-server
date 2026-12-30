@@ -5,33 +5,36 @@
   changes every day; the tracks are your own files, drawn per artist and interleaved, so the same
   day gives the same mix.
 * The daily pick ("Weil du … gehört hast") takes one of those artists and shows what goes with it:
-  its new releases, then similar artists – the ones you don't have yet first.
+  its new releases, then similar artists – the ones you don't have yet first. Which artists were shown
+  is kept, so that every day brings another one.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
 import random
 from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Literal, TypeVar
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import Artist, ArtistSimilar, NewRelease, PlayHistory
+from app.db.models import AppState, Artist, ArtistSimilar, NewRelease, PlayHistory
 from app.deps import LMS, PlayerId
 from app.lms.models import Track
 from app.providers.base import ProviderError
 from app.services.artist_groups import artist_key
 from app.services.audiobooks import not_in_albums
 from app.services.enrichment import now_utc
-from app.services.ratings import WEIGHT
+from app.services.favorites import Hearts
 
 router = APIRouter(tags=["mixes"])
 
@@ -50,6 +53,8 @@ PICK_PIVOT = 5_000
 CHART_WEIGHT = 0.5  # = 15k ListenBrainz users: above it a name is left out while enough others remain
 PICK_MIN_SMALL = 6
 NICHE_SHARE = 0.92  # the day's artist is drawn from those within this share of the least chart-like pick
+PICK_REST_DAYS = 10  # an artist shown comes back after this many days, sooner only if no other is left
+SHOWN_KEY = "daily_pick_shown"  # in app_state: {day: artist name}
 
 Popularity = Callable[[list[str]], Awaitable[dict]]
 log = logging.getLogger(__name__)
@@ -140,6 +145,19 @@ async def _todays_mixes(session: AsyncSession, day: str, books: set[int] = froze
     return out
 
 
+async def _shown(session: AsyncSession) -> dict[str, str]:
+    """Which artist the daily pick showed on which of the last days."""
+    row = await session.get(AppState, SHOWN_KEY)
+    return json.loads(row.value) if row else {}
+
+
+async def _remember_shown(session: AsyncSession, shown: dict[str, str]) -> None:
+    value = json.dumps({d: shown[d] for d in sorted(shown)[-PICK_REST_DAYS - 1:]}, ensure_ascii=False)
+    row = insert(AppState).values(key=SHOWN_KEY, value=value)  # two pages may open at the same moment
+    await session.execute(row.on_conflict_do_update(index_elements=[AppState.key], set_={"value": value}))
+    await session.commit()
+
+
 @router.get("/api/mixes")
 async def mixes(request: Request) -> dict:
     day = _today()
@@ -153,7 +171,10 @@ async def mixes(request: Request) -> dict:
         if daily is None:
             popularity = getattr(request.app.state.providers.context, "cached_popularity", None)
             pool = await _seed_pool(session, library_only=False, books=books)
-            daily, complete = await _daily_pick(session, pool, day, popularity)
+            shown = await _shown(session)
+            daily, complete = await _daily_pick(session, pool, day, popularity, shown)
+            if daily is not None and shown.get(day) != daily["artist"]["name"]:
+                await _remember_shown(session, {**shown, day: daily["artist"]["name"]})
             if complete and daily is not None:  # the day's pick stays; one made with gaps is made again
                 picked.clear()
                 picked[day] = daily
@@ -161,19 +182,18 @@ async def mixes(request: Request) -> dict:
 
 
 async def draw_tracks(lms, members: list[Artist], rng: random.Random, books: set[int] = frozenset(),
-                      stars: dict[int, int] | None = None, *, only: set[int] | None = None) -> list[Track]:
-    """Tracks of these artists from the library, interleaved; no audiobooks. Albums with many stars come
-    up more often, those with one star never; without stars every artist gets the same share.
+                      hearts: Hearts | None = None, *, only: set[int] | None = None) -> list[Track]:
+    """Tracks of these artists from the library, interleaved; no audiobooks. Music with a heart comes
+    up more often; without hearts every artist gets the same share.
     `only`: nothing but these albums."""
-    stars = stars or {}
+    hearts = hearts or Hearts()
     per_artist = await asyncio.gather(*(lms.artist_tracks(a.lms_contributor_id) for a in members if a.lms_contributor_id))
     pools: list[list[tuple[Track, float]]] = []
     for tracks in per_artist:
-        weighed = [(t, WEIGHT[stars.get(t.album_id, 3)]) for t in tracks
-                  if t.album_id not in books and (only is None or t.album_id in only)]
-        if pool := [(t, w) for t, w in weighed if w > 0]:
+        if pool := [(t, hearts.weight(t)) for t in tracks
+                    if t.album_id not in books and (only is None or t.album_id in only)]:
             pools.append(pool)
-    # an artist whose albums are liked gets up to twice the usual share
+    # an artist with many hearts gets up to twice the usual share
     shares = [min(2.0, sum(w for _, w in pool) / len(pool)) for pool in pools]
     picks = []
     for pool, share in zip(pools, shares, strict=True):
@@ -194,8 +214,12 @@ async def _mix(request: Request, lms, seed_id: int) -> tuple[dict, list[Track]]:
             raise HTTPException(404, "Diesen Mix gibt es nicht")
         members = await mix_artists(session, seed)
         number = next((m["number"] for m in await _todays_mixes(session, day, books) if m["seed"]["id"] == seed.id), None)
-    stars = await request.app.state.ratings.by_album()
-    tracks = await draw_tracks(lms, members, random.Random(f"mix-{day}-{seed.id}"), books, stars)
+    # the hearts of the day's first look: a heart given on the mix's own page must not reshuffle it
+    kept_day, hearts = getattr(request.app.state, "mix_hearts", (None, None))
+    if kept_day != day:
+        hearts = await request.app.state.favorites.hearts()
+    tracks = await draw_tracks(lms, members, random.Random(f"mix-{day}-{seed.id}"), books, hearts)
+    request.app.state.mix_hearts = (day, hearts)
     info = {"date": day, "number": number, "seed": _ref(seed), "artists": [_ref(a) for a in members]}
     return info, tracks
 
@@ -299,11 +323,13 @@ async def _ranked(graph: _Graph, seed: Artist, popularity: Popularity | None) ->
 
 
 async def _daily_pick(session: AsyncSession, pool: list[Artist], day: str,
-                      popularity: Popularity | None = None) -> tuple[dict | None, bool]:
-    """The day's pick, and whether all popularity numbers were there for it."""
+                      popularity: Popularity | None = None,
+                      shown: dict[str, str] | None = None) -> tuple[dict | None, bool]:
+    """The day's pick, and whether all popularity numbers were there for it. `shown`: the artists of
+    the last days; the one already shown today stays, the others rest."""
     if not pool:
         return None, True
-    candidates = list(pool[:10])
+    candidates = list(pool)
     random.Random(f"pick-{day}").shuffle(candidates)
     graph = await _Graph.load(session)
     # artists everybody's lists point to (Radiohead, Coldplay …) only give mainstream names: last
@@ -329,12 +355,25 @@ async def _daily_pick(session: AsyncSession, pool: list[Artist], day: str,
         picks.append((niche, graph.is_hub(seed), {"artist": _ref(seed), "items": items}))
     if not picks:
         return None, complete
+    shown = shown or {}
+    today = [p for p in picks if p[2]["artist"]["name"] == shown.get(day)]
+    if today:
+        return today[0][2], complete
+    picks = _rested(picks, shown, day)
     # the day's artist: one of those whose suggestions are furthest from the charts
     if any(not hub for _, hub, _ in picks):
         picks = [p for p in picks if not p[1]]
     best = max(n for n, _, _ in picks)
     good = [p for n, _, p in picks if n >= best * NICHE_SHARE]
     return random.Random(f"pick-{day}").choice(good), complete
+
+
+def _rested(picks: list[tuple[float, bool, dict]], shown: dict[str, str], day: str) -> list[tuple[float, bool, dict]]:
+    """Without the artists of the last days. When all were shown lately: the one longest ago."""
+    first = (date.fromisoformat(day) - timedelta(days=PICK_REST_DAYS)).isoformat()
+    last_shown = {shown[d]: d for d in sorted(shown) if first <= d < day}
+    fresh = [p for p in picks if p[2]["artist"]["name"] not in last_shown]
+    return fresh or [min(picks, key=lambda p: last_shown[p[2]["artist"]["name"]])]
 
 
 class MixPlayBody(BaseModel):
@@ -371,9 +410,8 @@ async def play_mix(player_id: PlayerId, body: MixPlayBody, request: Request, lms
     _, tracks = await _mix(request, lms, body.seed_id)
     if not tracks:
         raise HTTPException(404, "Für diesen Mix sind keine Titel in deiner Bibliothek")
-    await lms.queue_control(player_id, body.cmd, track_id=",".join(str(t.id) for t in tracks))
-    if body.cmd == "load" and 0 < body.index < len(tracks):
-        await lms.queue_jump(player_id, body.index)
+    start = body.index if body.cmd == "load" and 0 < body.index < len(tracks) else 0
+    await lms.queue_control(player_id, body.cmd, start=start, track_id=",".join(str(t.id) for t in tracks))
     return {"ok": True, "tracks": len(tracks)}
 
 
@@ -402,11 +440,11 @@ class CollectionRadioBody(BaseModel):
 
 @router.post("/api/players/{player_id}/collection-radio")
 async def collection_radio(player_id: PlayerId, body: CollectionRadioBody, request: Request, lms: LMS) -> dict:
-    """Artist radio from your own collection: this artist and similar ones, by your stars, new each time."""
+    """Artist radio from your own collection: this artist and similar ones, your hearts more often, new each time."""
     async with request.app.state.db_sessionmaker() as session:
         members = await radio_artists(session, body.name)
     tracks = await draw_tracks(lms, members, random.Random(), await request.app.state.audiobooks.album_ids(),
-                               await request.app.state.ratings.by_album())
+                               await request.app.state.favorites.hearts())
     if not tracks:
         raise HTTPException(404, f"In deiner Sammlung ist nichts Passendes zu „{body.name}“")
     await lms.queue_control(player_id, "load", track_id=",".join(str(t.id) for t in tracks))

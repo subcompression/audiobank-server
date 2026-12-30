@@ -13,9 +13,9 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 
-LEAD_S = 3.0  # how far the relay may run ahead of real time (the phone's buffer)
+LEAD_S = 3.0  # how far the relay may run ahead of real time (the phone's buffer); within a track more, see PhoneClock.lead
 FALLBACK_BYTES_PER_S = 40_000  # 320 kbit/s
 
 _BITRATES = {  # kbit/s, Layer III
@@ -75,10 +75,11 @@ class Mp3Clock:
         return seconds
 
 
-async def paced(chunks: AsyncIterator[bytes], lead_s: float = LEAD_S, clock=time.monotonic,
-                sleep=asyncio.sleep) -> AsyncIterator[bytes]:
-    """Yield `chunks` no faster than real time + `lead_s`. After a gap (pause in LMS) the lead is
-    allowed to refill, but never more than `lead_s`."""
+async def paced(chunks: AsyncIterator[bytes], lead_s: float | Callable[[], float] = LEAD_S, clock=time.monotonic,
+                sleep=asyncio.sleep, passed_on: Callable[[float, float], None] | None = None) -> AsyncIterator[bytes]:
+    """Yield `chunks` no faster than real time + `lead_s`, which may change on the way. After a gap (pause in
+    LMS, no network) the lead is allowed to refill, but never more than `lead_s`.
+    `passed_on(until, stalled)`: the device has music until then, and has just been without for `stalled` seconds."""
     mp3 = Mp3Clock()
     sent = 0.0  # seconds of audio passed on
     start: float | None = None
@@ -86,12 +87,13 @@ async def paced(chunks: AsyncIterator[bytes], lead_s: float = LEAD_S, clock=time
         now = clock()
         if start is None:
             start = now
-        played = now - start
-        if sent < played - lead_s:  # the phone ran dry (paused / LMS stopped): restart the clock
-            start = now - sent
-            played = sent
-        ahead = sent - played
-        if ahead > lead_s:
-            await sleep(ahead - lead_s)
+        stalled = max(0.0, now - start - sent)  # it ran dry: what it hears is late by that much from now on
+        start += stalled
+        lead = lead_s() if callable(lead_s) else lead_s
+        ahead = sent - (now - start)
+        if ahead > lead:
+            await sleep(ahead - lead)
         yield chunk
         sent += mp3.feed(chunk)
+        if passed_on:
+            passed_on(start + sent, stalled)

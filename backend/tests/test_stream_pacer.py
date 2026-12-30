@@ -44,3 +44,25 @@ def test_paced_keeps_to_real_time_plus_lead():
     assert len(out) == 400
     # without waiting the relay would be 10.4 s ahead; it waited all but the 3 s lead
     assert abs(sum(slept) - (400 - 1) * FRAME_S + 3.0) < 0.05
+
+def test_a_gap_in_the_network_is_reported_only_when_the_music_ran_out():
+    now, reports, lead = [0.0], [], [10.0]
+
+    async def sleep(s):
+        now[0] += s
+
+    async def source():
+        for i in range(1500):  # ~39 s
+            if i in (800, 1200):
+                now[0] += 8 if i == 800 else 15  # the first gap is covered by the 10 s in stock
+            yield FRAME
+
+    async def run():
+        async for _ in paced(source(), lambda: lead[0], clock=lambda: now[0], sleep=sleep,
+                             passed_on=lambda until, stalled: reports.append((until, stalled))):
+            pass
+
+    asyncio.run(run())
+    stalls = [s for _, s in reports if s > 0.1]
+    assert len(stalls) == 1 and 4.5 < stalls[0] < 5.5
+    assert abs(reports[-1][0] - (1500 * FRAME_S + stalls[0])) < 0.1

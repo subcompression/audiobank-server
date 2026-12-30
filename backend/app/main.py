@@ -17,6 +17,7 @@ from app.api import (
     concert_settings,
     covers,
     editorial,
+    favorites,
     genres,
     health,
     home,
@@ -25,6 +26,7 @@ from app.api import (
     library,
     library_cleanup,
     listenbrainz,
+    live,
     lms,
     me,
     mixes,
@@ -34,7 +36,6 @@ from app.api import (
     playlists,
     podcasts,
     radio,
-    ratings,
     saved_concerts,
     search,
     server_settings,
@@ -59,11 +60,11 @@ from app.services.audiobooks import AudiobookService
 from app.services.concerts import ConcertService
 from app.services.enrichment import EnrichmentService
 from app.services.events import EventBus
+from app.services.favorites import FavoriteService
 from app.services.label_catalog import LabelCatalog
 from app.services.library_sync import LibrarySync
 from app.services.phone_player import PhoneClock, Relays
 from app.services.podcasts import PodcastService
-from app.services.ratings import RatingService
 from app.services.releases import NewReleaseService
 from app.services.scrobbler import Scrobbler
 from app.services.tidal_photos import TidalPhotos
@@ -116,8 +117,10 @@ def create_app(
         bus = EventBus()
         zones = ZoneSettingsService(sessionmaker, lms_client)
         await zones.load()
-        phone_clock = PhoneClock(lms_client)
+        phone_relays = Relays()
+        phone_clock = PhoneClock(lms_client, phone_relays)
         lms_client.adjust_status = phone_clock.adjust
+        lms_client.after_pause = phone_clock.insist_on_pause
         enrichment = EnrichmentService(sessionmaker, providers, lms_client, settings)
         library_sync = LibrarySync(sessionmaker, lms_client, enrichment, settings)
         enrichment.library_sync = library_sync
@@ -132,7 +135,7 @@ def create_app(
         app.state.providers = providers
         app.state.bus = bus
         app.state.zones = zones
-        app.state.phone_relays = Relays()
+        app.state.phone_relays = phone_relays
         app.state.phone_clock = phone_clock
         app.state.enrichment = enrichment
         app.state.library_sync = library_sync
@@ -148,7 +151,7 @@ def create_app(
         app.state.podcasts = podcast_service
         audiobook_service = AudiobookService(sessionmaker, lms_client)
         app.state.audiobooks = audiobook_service
-        app.state.ratings = RatingService(sessionmaker, lms_client)
+        app.state.favorites = FavoriteService(sessionmaker, lms_client)
         app.state.audiobook_files = AudiobookFiles(lms_client)
         app.state.wish_reader = None
         if settings.ollama_url:
@@ -174,6 +177,7 @@ def create_app(
             tasks.append(asyncio.create_task(podcast_service.track_loop(), name="podcast-positions"))
             tasks.append(asyncio.create_task(audiobook_service.track_loop(), name="audiobook-places"))
             tasks.append(asyncio.create_task(phone_clock.run(bus), name="phone-clock"))
+            tasks.append(asyncio.create_task(phone_clock.watch(), name="phones-gone"))
             tasks.append(asyncio.create_task(scrobbler.track_loop(), name="listening-along"))
             tasks.append(asyncio.create_task(scrobbler.send_loop(), name="listenbrainz"))
         if settings.background_enabled:
@@ -224,7 +228,7 @@ def create_app(
     async def _lms_error(_: Request, exc: LMSError):
         return JSONResponse(status_code=502, content={"detail": str(exc)})
 
-    for module in (health, players, autoplay, lms, library, labels, later, search, suggest, genres, editorial, home, covers, me, mixes, phone, offline, radio, podcasts, audiobooks, saved_concerts, concert_settings, server_settings, listenbrainz, library_cleanup, playlists, ratings, voice):
+    for module in (health, players, live, autoplay, lms, library, labels, later, search, suggest, genres, editorial, home, covers, me, mixes, phone, offline, radio, podcasts, audiobooks, saved_concerts, concert_settings, server_settings, listenbrainz, library_cleanup, playlists, favorites, voice):
         app.include_router(module.router)
 
     mount_frontend(app, settings.frontend_dir)

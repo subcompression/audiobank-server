@@ -27,6 +27,9 @@
     return;
   }
 
+  const own = app.phoneId?.();
+  if (own && !localStorage.getItem("linernotes.phone.id")) localStorage.setItem("linernotes.phone.id", own);
+
   const tell = () => say({ settings: Object.fromEntries(KEYS.map((k) => [k, localStorage.getItem(k)])) });
   const setItem = Storage.prototype.setItem;
   Storage.prototype.setItem = function (key, value) {
@@ -65,9 +68,29 @@
     const text = JSON.stringify(now);
     if (text !== last) { last = text; say({ offline: now }); }
   }
+  // In the car the app itself is this phone's player. The page's own one then only pretends to play: to
+  // phone.ts everything looks as usual, and there is no second connection that would take the music away.
+  const fromServer = (el) => el.src.includes("/api/phone/");
+  let phone = null; // the <audio> element of phone.ts
+  let pretends = false;
+  window.__audiobankApp.hold = (on) => {
+    if (!phone) return;
+    if (on) phone.pause();
+    else if (pretends) phone.dispatchEvent(new Event("error")); // connects again, now with sound
+    if (!on) pretends = false;
+  };
+
   const known = new WeakSet();
   const play = HTMLMediaElement.prototype.play;
   HTMLMediaElement.prototype.play = function () {
+    if (fromServer(this)) {
+      phone = this;
+      if (app.streams?.()) {
+        pretends = true;
+        setTimeout(() => this.dispatchEvent(new Event("playing")));
+        return Promise.resolve();
+      }
+    }
     if (!known.has(this)) {
       known.add(this);
       const update = () => {

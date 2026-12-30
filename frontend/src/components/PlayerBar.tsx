@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { trackCover } from "../api";
 import { duration } from "../format";
-import { isBrowserZone, isPhone, phoneName, phoneWanted } from "../phone";
+import { isBrowserZone, isPhone, phoneName, phoneWanted, usePhoneWaits } from "../phone";
 import { usePosition, useZone } from "../state";
 import { ArtistLinks } from "./ArtistLink";
 import { Cover } from "./Cover";
@@ -41,6 +41,9 @@ export function PlayerBar({ full, onOpenZones }: { full: boolean; onOpenZones: (
   const zoneName = zoneLabel(overview, zoneId) ?? (overview && returning ? `${phoneName()} (verbindet …)` : overview ? "Lautsprecher wählen" : connected ? "Wird geladen …" : "Nicht verbunden");
   const idle = !overview || (zoneId && !status) ? "" : zoneId ? "Die Warteschlange ist leer" : "Kein Lautsprecher gewählt";
   const zone = overview?.players.find((p) => p.playerid === zoneId);
+  // this device knows best itself whether its sound arrives; the server learns of it later
+  const waits = usePhoneWaits() && returning && playing;
+  const trouble = returning ? (zone && waits ? " (verbindet …)" : "") : zone && !zone.connected ? " (nicht verbunden)" : "";
   const group = groupOf(overview, zoneId);
   const level = group && overview ? groupLevel(overview, group)
     : zoneId && !isBrowserZone(zoneId) && status?.volume != null ? Math.abs(status.volume) : null;
@@ -78,14 +81,14 @@ export function PlayerBar({ full, onOpenZones }: { full: boolean; onOpenZones: (
         <button className="icon-btn prev" aria-label="Vorheriger Titel" title="Vorheriger Titel" disabled={!t}
           aria-busy={waiting === "previous"} onClick={() => skip("previous")}><Prev /></button>
         <button className="icon-btn big" aria-label={playing ? "Pause" : "Abspielen"} title={playing ? "Pause" : "Abspielen"} disabled={!t}
-          onClick={toggle}>{playing ? <Pause /> : <Play />}</button>
+          aria-busy={waits} onClick={toggle}>{playing ? <Pause /> : <Play />}</button>
         <button className="icon-btn" aria-label="Nächster Titel" title="Nächster Titel" disabled={!t}
           aria-busy={waiting === "next"} onClick={() => skip("next")}><Next /></button>
       </div>
 
       <button className="mini-zone" aria-label={`Lautsprecher wechseln, jetzt: ${zoneName}`} title="Lautsprecher wechseln" onClick={onOpenZones}>
         <NavSpeaker className={playing ? "on" : ""} />
-        <span className="name">{zoneName}{zone && !zone.connected && " (nicht verbunden)"}</span>
+        <span className="name">{zoneName}{trouble}</span>
       </button>
 
       {full ? <div className="mini-level"><VolumeControl /></div> : zoneId && (

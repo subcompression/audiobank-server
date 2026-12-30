@@ -5,23 +5,23 @@ import { AlbumCard, ArtistLinks } from "../components/ArtistLink";
 import { lmsAlbumMenu } from "../components/ActionMenu";
 import { Cover } from "../components/Cover";
 import { Search } from "../components/icons";
-import { RATED, starsText, type RatedEvent } from "../components/Stars";
 import { mergeAlbumPages, albumNote } from "../components/VersionBadge";
 import { href } from "../router";
 import { useAsync } from "../state";
 import { LabelList, labelHref } from "./Label";
 import type { LmsAlbum } from "../types";
 
-type Sort = "artistalbum" | "played" | "new" | "yearalbum" | "album" | "random" | "rated" | "unrated" | "labels";
+type Sort = "artistalbum" | "played" | "new" | "yearalbum" | "album" | "random" | "labels";
 // label, and which way the arrow points in the sort's own order (null: it has no direction)
 const SORTS: [Sort, string, "up" | "down" | null][] = [
   ["artistalbum", "Künstler", "up"], ["played", "Am häufigsten gehört", "down"],
-  ["rated", "Sterne", "down"], ["unrated", "Noch ohne Sterne", "up"],
   ["new", "Zuletzt hinzugefügt", "down"], ["yearalbum", "Erscheinungsjahr", "up"],
   ["album", "Albumtitel", "up"], ["random", "Zufall", null], ["labels", "Label", null],
 ];
 const isSort = (s: string | null): s is Sort => SORTS.some(([k]) => k === s);
 const directionOf = (s: Sort) => SORTS.find(([k]) => k === s)?.[2] ?? null;
+/** What was added last always comes first: a second tap there must not dig out the oldest albums. */
+const turns = (s: Sort) => s !== "new" && directionOf(s) !== null;
 /** The arrow for a sort: its own direction, turned around when reversed. */
 function arrow(s: Sort, reversed: boolean): string {
   const d = directionOf(s);
@@ -34,29 +34,18 @@ const PAGE = 100; // the most the server hands out at once
 let kept: { key: string; albums: LmsAlbum[]; fetched: number; done: boolean; at: number } | null = null;
 const KEEP_MS = 30 * 60 * 1000;
 
-// stars given on an album page: the album leaves the kept list of unrated ones, the list by stars is stale
-window.addEventListener(RATED, (e) => {
-  const { lmsAlbumId, stars } = (e as RatedEvent).detail;
-  if (kept?.key.startsWith("rated|") || (kept?.key.startsWith("unrated|") && stars == null)) kept = null;
-  else if (kept?.key.startsWith("unrated|")) {
-    const is = (a: LmsAlbum) => a.id === lmsAlbumId || !!a.versions?.some((v) => v.id === lmsAlbumId);
-    const gone = kept.albums.filter(is).reduce((n, a) => n + (a.versions?.length ?? 1), 0);
-    kept = { ...kept, albums: kept.albums.filter((a) => !is(a)), fetched: kept.fetched - gone };
-  }
-});
-
 /** Album wall with infinite scroll. */
 export function LibraryView() {
   const [sort, setSort] = useState<Sort>(() => {
     const saved = sessionStorage.getItem("linernotes.sort");
     return isSort(saved) ? saved : "new";
   });
-  const [reversed, setReversed] = useState(() => sessionStorage.getItem("audiobank.sortrev") === "1");
+  const [reversed, setReversed] = useState(() => sessionStorage.getItem("audiobank.sortrev") === "1" && turns(sort));
   const [sortOpen, setSortOpen] = useState(false);
   // the chosen sort again turns it around (random: shuffles again); another sort starts in its own order
   const pick = (k: Sort) => {
     if (k === sort) {
-      if (directionOf(k)) setReversed((r) => !r);
+      if (turns(k)) setReversed((r) => !r);
       else if (k === "random") setShuffle((n) => n + 1);
     } else {
       setSort(k);
@@ -170,7 +159,7 @@ export function LibraryView() {
               <div className="sort-pop-head">Sortieren nach</div>
               {SORTS.map(([k, label]) => (
                 <button key={k} type="button" role="menuitemradio" aria-checked={k === sort} className={k === sort ? "on" : ""}
-                  title={k === sort && directionOf(k) ? "Nochmal tippen: andersherum" : undefined}
+                  title={k === sort && turns(k) ? "Nochmal tippen: andersherum" : undefined}
                   onClick={() => pick(k)}>
                   <span className="sort-mark" aria-hidden>{k === sort ? arrow(k, reversed) : ""}</span>{label}
                 </button>
@@ -200,18 +189,13 @@ export function LibraryView() {
             : "Noch nichts gehört."}
         </p>
       )}
-      {(sort === "rated" || sort === "unrated") && done && !loading && !error && !albums.length && (
-        <p className="small muted" style={{ marginTop: 16 }}>
-          {sort === "rated" ? "Noch keine Sterne vergeben. Das geht auf jeder Albumseite." : "Alle Alben haben Sterne."}
-        </p>
-      )}
       <div className="grid" style={{ marginTop: 24 }}>
         {albums.map((a) => (
           <AlbumCard key={a.id} to={href(`/album/lms/${a.id}`)}
             cover={<Cover src={coverUrl(a.artwork_track_id, 400)} alt={a.album} find={{ artist: a.artist, album: a.album }} />}
             title={a.album}
             artist={<ArtistLinks name={a.artist} lmsIds={a.artist_id} />}
-            extra={sort === "played" && a.plays ? `${a.plays}× gehört` : sort === "rated" && a.stars ? starsText(a.stars) : albumNote(a)} menu={lmsAlbumMenu(a)} />
+            extra={sort === "played" && a.plays ? `${a.plays}× gehört` : albumNote(a)} menu={lmsAlbumMenu(a)} />
         ))}
       </div>
       {loading && <GridLoading n={albums.length ? 6 : 12} />}
