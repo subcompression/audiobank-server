@@ -6,8 +6,9 @@ Pipeline per album:
 Pipeline per artist:
   musicbrainz_artist (wikidata id) -> wikipedia -> listenbrainz (similar artists, listeners, genres)
 
-A priority queue feeds a single worker, so external services see one polite
-client: now playing (0) > opened by the user (1) > background library (5).
+A priority queue feeds one worker: now playing (0) > opened by the user (1) > background library (5).
+Artists the user opens have a queue and a few workers of their own, so a page never waits for the one
+before it. External services still see one polite client: the pace per host is kept in ProviderHttp.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import itertools
 import json
 import logging
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -66,6 +68,7 @@ PRIO_NOW_PLAYING = 0
 PRIO_USER = 1
 PRIO_CREDITS = 2  # people on an album page the user opened: bio + photo, not their whole "appears on"
 PRIO_BACKGROUND = 5
+OPENED_AT_ONCE = 3  # artist pages looked up side by side
 PHOTO_BACKFILL_KEY = "artist_photos_v2"  # app_state: start time of the one-off photo lookup, then "done"
 
 DAY = timedelta(days=1)
@@ -149,6 +152,7 @@ class EnrichmentService:
         self.lms = lms
         self.settings = settings
         self.queue: asyncio.PriorityQueue[tuple[int, int, str, int]] = asyncio.PriorityQueue()
+        self.opened: asyncio.PriorityQueue[tuple[int, int, str, int]] = asyncio.PriorityQueue()
         # queued key -> best (lowest) priority it was requested with
         self._pending: dict[tuple[str, int], int] = {}
         self._seq = itertools.count()
@@ -183,14 +187,16 @@ class EnrichmentService:
         if queued is not None and queued <= prio:
             return False
         self._pending[key] = prio
-        self.queue.put_nowait((prio, next(self._seq), kind, entity_id))
+        queue = self.opened if kind == "artist" and prio <= PRIO_USER else self.queue
+        queue.put_nowait((prio, next(self._seq), kind, entity_id))
         return True
 
-    async def run_worker(self) -> None:
+    async def run_worker(self, queue: asyncio.PriorityQueue | None = None) -> None:
+        queue = queue or self.queue
         while True:
-            if self.queue.empty() and await self._background_step():
+            if queue is self.queue and queue.empty() and await self._background_step():
                 continue
-            prio, _, kind, entity_id = await self.queue.get()
+            prio, _, kind, entity_id = await queue.get()
             if (kind, entity_id) not in self._pending:
                 continue  # stale duplicate, already handled with higher priority
             self.current = (kind, entity_id)
@@ -508,58 +514,87 @@ class EnrichmentService:
     # ============================================================= artist
 
     async def enrich_artist(self, artist_id: int, *, force: bool = False, appearances: bool = True) -> None:
+        """Photo, biography, genres and similar artists first: they are at the top of the page and quick.
+        "Appears on" can take a minute; it goes first only when it has to find out who the artist is."""
         async with self._lock("artist", artist_id):
             async with self.sm() as session:
                 artist = await session.get(Artist, artist_id)
                 if artist is None:
                     return
-                mbid, name = artist.mbid, artist.name
-
-            finder = getattr(self.providers.credits, "artist_appearances", None)
-            if appearances and finder is not None:
-                outcome: dict[str, bool] = {}
-
-                async def apply(s: AsyncSession, res: AppearancesResult) -> None:
-                    outcome["complete"] = res.complete
-                    await self._apply_appearances(s, artist_id, res)
-
-                status = await self._run(
-                    "musicbrainz_appearances", "artist", artist_id,
-                    lambda: finder(mbid, name), apply, force=force,
-                )
-                if status == "ok" and outcome.get("complete") is False:
-                    # stored what MusicBrainz delivered before it got busy; fetch the rest soon
-                    async with self.sm() as session, session.begin():
-                        await self._record(session, "musicbrainz_appearances", "artist", artist_id, "rate_limited")
+                identified = artist.mbid is not None
+            if appearances and not identified:
+                await self._find_appearances(artist_id, force=force)
 
             async with self.sm() as session:
                 artist = await session.get(Artist, artist_id)
                 mbid, wikidata = artist.mbid, artist.wikidata_id
 
-            if mbid and not wikidata:
-                await self._run(
-                    "musicbrainz_artist", "artist", artist_id,
-                    lambda: self.providers.credits.lookup_artist(mbid),
-                    lambda s, info: self._apply_artist_info(s, artist_id, info),
+            async def info() -> None:
+                if mbid and not wikidata:
+                    await self._run(
+                        "musicbrainz_artist", "artist", artist_id,
+                        lambda: self.providers.credits.lookup_artist(mbid),
+                        lambda s, found: self._apply_artist_info(s, artist_id, found),
+                        force=force,
+                    )
+
+            identity = asyncio.create_task(info())
+            query = ArtistQuery(name=artist.name, mbid=mbid, wikidata_id=wikidata)
+
+            async def bio() -> BioResult | None:
+                """Wikidata knows most artists by their MusicBrainz id and answers quickly; only for the
+                others the biography waits for MusicBrainz."""
+                item = wikidata
+                item_of = getattr(self.providers.bio, "item_of", None)
+                if mbid and not item and item_of is not None:
+                    try:
+                        item = await item_of(mbid)
+                    except ProviderError as exc:
+                        log.info("wikidata item of %s: %r", mbid, exc)
+                if not item:
+                    await identity
+                    async with self.sm() as session:
+                        item = (await session.get(Artist, artist_id)).wikidata_id
+                return await self.providers.bio.get_bio(replace(query, wikidata_id=item))
+
+            await asyncio.gather(
+                identity,
+                self._run(
+                    "wikipedia", "artist", artist_id, bio,
+                    lambda s, found: self._apply_bio(s, artist_id, found),
                     force=force,
-                )
-
-            async with self.sm() as session:
-                artist = await session.get(Artist, artist_id)
-                query = ArtistQuery(name=artist.name, mbid=artist.mbid, wikidata_id=artist.wikidata_id)
-
-            await self._run(
-                "wikipedia", "artist", artist_id,
-                lambda: self.providers.bio.get_bio(query),
-                lambda s, bio: self._apply_bio(s, artist_id, bio),
-                force=force,
+                ),
+                self._run(
+                    "listenbrainz", "artist", artist_id,
+                    lambda: self.providers.context.get_artist_context(query),
+                    lambda s, ctx: self._apply_context(s, artist_id, ctx),
+                    force=force,
+                ),
             )
-            await self._run(
-                "listenbrainz", "artist", artist_id,
-                lambda: self.providers.context.get_artist_context(query),
-                lambda s, ctx: self._apply_context(s, artist_id, ctx),
-                force=force,
-            )
+            if appearances and identified:
+                await self._find_appearances(artist_id, force=force)
+
+    async def _find_appearances(self, artist_id: int, *, force: bool) -> None:
+        finder = getattr(self.providers.credits, "artist_appearances", None)
+        if finder is None:
+            return
+        async with self.sm() as session:
+            artist = await session.get(Artist, artist_id)
+            mbid, name = artist.mbid, artist.name
+        outcome: dict[str, bool] = {}
+
+        async def apply(s: AsyncSession, res: AppearancesResult) -> None:
+            outcome["complete"] = res.complete
+            await self._apply_appearances(s, artist_id, res)
+
+        status = await self._run(
+            "musicbrainz_appearances", "artist", artist_id,
+            lambda: finder(mbid, name), apply, force=force,
+        )
+        if status == "ok" and outcome.get("complete") is False:
+            # stored what MusicBrainz delivered before it got busy; fetch the rest soon
+            async with self.sm() as session, session.begin():
+                await self._record(session, "musicbrainz_appearances", "artist", artist_id, "rate_limited")
 
     async def backfill_artist_photos(self, *, pause_s: float = 0.0) -> int:
         """Once: look up again the library's album artists that have no photo, since the lookup now also

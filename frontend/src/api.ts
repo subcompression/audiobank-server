@@ -1,4 +1,4 @@
-import type { Favorites,
+import type { Favorites, RecentPlay,
   AlbumVersions,
   Audiobook,
   AudiobookDetail,
@@ -247,6 +247,7 @@ export const api = {
   artistByName: (name: string, mbid?: string | null, signal?: AbortSignal) =>
     get<ArtistView>(`/api/artists/by-name?${q({ name, mbid })}`, signal),
   home: (signal?: AbortSignal) => get<HomeView>("/api/home", signal),
+  recentPlays: (limit: number, signal?: AbortSignal) => get<RecentPlay[]>(`/api/home/recent?limit=${limit}`, signal),
   concerts: (signal?: AbortSignal) => get<ConcertsView>("/api/home/concerts", signal),
   homeGenres: (signal?: AbortSignal) => get<GenreForYou[]>("/api/home/genres", signal),
   tidalPage: (tab: string, signal?: AbortSignal) =>

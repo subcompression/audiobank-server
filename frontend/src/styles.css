@@ -74,7 +74,6 @@ img { display: block; max-width: 100%; }
 }
 .brand { font-weight: 650; line-height: 1.25; color: var(--text); }
 .brand span { color: var(--accent); }
-.brand img { display: block; height: 22px; width: auto; }
 .topbar .spacer { flex: 1; }
 .topbar-search {
   display: grid; place-items: center; height: 36px; margin-right: -4px; flex: none; border: 0; background: none; cursor: pointer;
@@ -221,6 +220,18 @@ input[type="range"] { width: 100%; accent-color: var(--accent); height: 44px; to
   .swipe-grid > :nth-child(4n + 1), .swipe-grid > :nth-child(4n + 2) { scroll-snap-align: start; }
   .swipe-grid > :nth-child(4n + 3), .swipe-grid > :nth-child(4n + 4) { scroll-snap-align: none; }
 }
+
+/* a long row folded open: the same tiles, as many columns as fit, going down */
+.row-scroll.row-open, .swipe-grid.row-open {
+  grid-auto-flow: row; grid-auto-columns: auto; grid-template-rows: none; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: var(--s5) var(--s4); overflow: visible; scroll-snap-type: none;
+}
+.artist-row.row-open { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); }
+.row-open > .card { content-visibility: auto; contain-intrinsic-height: auto 250px; }
+.tile-row { scroll-margin-top: 130px; }
+/* the button to fold it up again stays in reach above the player */
+.row-open + .btn-row { position: sticky; bottom: calc(var(--mini-h) + var(--safe-b) + var(--s3)); z-index: 5; pointer-events: none; }
+.row-open + .btn-row > .btn { pointer-events: auto; }
 
 /* ------------------------------------------------------------ lists */
 
@@ -554,8 +565,6 @@ a.action { color: var(--text-2); padding-left: var(--s6); }
 /* ================================================================ Wikipedia design language
    Same layout as before; this layer only changes how things look (Codex / Vector 2022). */
 
-/* the Crate wordmark is white: dark on the white page */
-.brand img { filter: invert(1) brightness(.13); }
 
 body { line-height: 1.6; -webkit-font-smoothing: auto; }
 ::selection { background: color-mix(in srgb, var(--link) 25%, transparent); color: inherit; }
@@ -650,7 +659,6 @@ a.chip:hover { text-decoration: underline; }
   --scrim: rgba(16, 19, 24, .7);
   --shadow: 0 0 0 1px #262c36;
 }
-:root[data-light="off"] .brand img { filter: none; }
 /* ================================================================ one type size
    Everything in one size (--fs); headings stand out by typeface, weight and the line below,
    not by size. Tab bar: words only, no icons. */
@@ -816,8 +824,9 @@ body, body * { font-family: var(--monoface) !important; }
 .band-more a { color: var(--link); }
 html, body { overflow-x: clip; } /* full-width bands use 100vw, which counts the scrollbar */
 
-/* brand in lower case, spaced like a label */
-.brand { letter-spacing: .14em !important; }
+/* the logo in the size of the text around it (components/Wordmark.tsx) */
+.wordmark { display: block; flex: none; height: .83em; width: auto; }
+:root:not([data-light="off"]) .knob-dark, :root[data-light="off"] .knob-light { display: none; }
 
 /* search suggestions while typing */
 .search-box { position: relative; }
@@ -840,8 +849,8 @@ html, body { overflow-x: clip; } /* full-width bands use 100vw, which counts the
 .topbar-form.search-box { position: relative; }
 .topbar-form .suggest { top: 100%; margin-top: var(--s1); min-width: min(420px, 92vw); }
 
-/* logo mark beside the name */
-.brand { display: inline-flex; align-items: center; gap: var(--s2); }
+/* the logo is a graphic: centred in the bar */
+.brand { display: inline-flex; align-items: center; }
 /* ------------------------------------------------------------ podcasts */
 
 .pod-find { display: flex; gap: var(--s3); align-items: center; margin-bottom: var(--s4); }
@@ -967,7 +976,7 @@ a.mix-card { text-decoration: none; }
 .sec-head .artist-link { flex: none; }
 .band .sec-head { margin-top: 0; }
 /* a heading right above tabs: the tabs carry the line */
-.h-section:has(+ .band-tabs, + .tabs-line) { border-bottom: 0; margin-bottom: 0; padding-bottom: 0; }
+.h-section:has(+ .band-tabs, + .tabs-line), .sec-head:has(+ .band-tabs) { border-bottom: 0; margin-bottom: 0; padding-bottom: 0; }
 .artist-row { grid-auto-columns: 132px; gap: var(--s4); }
 .artist-round { display: flex; flex-direction: column; align-items: center; gap: var(--s2); text-align: center; color: var(--text); min-width: 0; }
 .round-photo {

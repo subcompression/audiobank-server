@@ -47,6 +47,7 @@ final class PhoneStream {
     private static final int START_FRAMES = 20; // half a second
     private static final int MAX_FRAMES = 1200;
     private static final long STALL_MS = 7000;
+    private static final int UNHEARD_LOOKS = 6;
     private static final long WAITING_MS = 300; // decoded, but not heard yet
     private static final long LONGEST_WAIT_MS = 15_000; // until a command is sent again
 
@@ -75,6 +76,7 @@ final class PhoneStream {
     private volatile String untold; // "pause" or "resume" that has not reached the server yet
     private int retries;
     private int rescues;
+    private int unheardLooks; // seconds in which the server played and nothing was to be heard here
     private AudioFocusRequest focus;
     private boolean hasFocus;
     private boolean resumeAfterFocus;
@@ -103,6 +105,7 @@ final class PhoneStream {
             return;
         }
         halt();
+        untold = null; // a pause from before must not stop what begins now
         this.base = base;
         this.id = id;
         this.name = name;
@@ -116,6 +119,7 @@ final class PhoneStream {
         if (!active) return;
         active = false;
         halt();
+        if ("resume".equals(untold)) untold = null; // a pause is still told: the server must not play to nobody
         base = null;
         dropFocus();
     }
@@ -139,7 +143,7 @@ final class PhoneStream {
         wanted = false;
         serverPlays = false;
         heardOf = 0;
-        untold = null;
+        unheardLooks = 0;
         retries = 0;
         rescues = 0;
         listenForHeadset(false);
@@ -204,6 +208,12 @@ final class PhoneStream {
      */
     private void watch() {
         main.postDelayed(watch, 1000);
+        // the word to play can get lost in a hanging connection, too: then ask again
+        if (!wanted && untold == null && !resumeAfterFocus && hub.onThisPhone() && hub.playing()) {
+            if (++unheardLooks % UNHEARD_LOOKS == 0) follow();
+        } else {
+            unheardLooks = 0;
+        }
         if (!wanted || line == null || !line.empty()) return;
         if (line.heard) {
             rescues = 0;

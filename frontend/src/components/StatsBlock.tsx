@@ -3,6 +3,7 @@ import { api } from "../api";
 import { number } from "../format";
 import { Problem } from "./States";
 import { mergeSame } from "../merge";
+import { TileRow } from "./TileRow";
 import { href, usePageState } from "../router";
 import { useAsync } from "../state";
 import type { MyStats, StatsActivity } from "../types";
@@ -75,7 +76,7 @@ function StatsBody({ data, range }: { data: MyStats; range: string }) {
           {artists.length > 0 && (
             <>
               <h3 className="kicker stats-kicker">Top-Künstler</h3>
-              <div className="row-scroll">
+              <TileRow name="top-artists">
                 {artists.map((a, i) => (
                   <AlbumCard key={a.mbid ?? a.name}
                     to={a.artist ? href(`/artist/${a.artist.id}`) : artistHref({ name: a.name, mbid: a.mbid })}
@@ -84,14 +85,14 @@ function StatsBody({ data, range }: { data: MyStats; range: string }) {
                     title={`${i + 1}. ${a.name}`}
                     extra={plays(a.listen_count)} />
                 ))}
-              </div>
+              </TileRow>
             </>
           )}
 
           {albums.length > 0 && (
             <>
               <h3 className="kicker stats-kicker">Top-Alben</h3>
-              <div className="row-scroll">
+              <TileRow name="top-albums">
                 {albums.map((r, i) => (
                   <AlbumCard key={`${r.release_group_mbid ?? r.title}-${i}`}
                     to={r.album?.lms_album_id ? href(`/album/lms/${r.album.lms_album_id}`)
@@ -103,7 +104,7 @@ function StatsBody({ data, range }: { data: MyStats; range: string }) {
                     artist={<ArtistLinks name={r.artist_credit} />}
                     extra={plays(r.listen_count)} />
                 ))}
-              </div>
+              </TileRow>
             </>
           )}
 

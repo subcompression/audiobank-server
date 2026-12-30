@@ -5,6 +5,7 @@ import { Row, artistHref } from "../components/ArtistLink";
 import { Cover } from "../components/Cover";
 import { Img } from "../components/Img";
 import { Toast } from "../components/Toast";
+import { TileRow } from "../components/TileRow";
 import { href } from "../router";
 import { useAsync, useZone } from "../state";
 import type { TidalCard, TidalSection } from "../types";
@@ -108,15 +109,15 @@ function Section({ s, onPlay, more, band }: {
   const body = (
     <>
       {s.layout === "tiles" ? (
-        <div className="row-scroll tidal-tiles">
+        <TileRow name={`tidal-${s.item_id}-${s.title}`} className="row-scroll tidal-tiles">
           {s.items.map((c) => (
             <a key={c.item_id} className="tidal-tile" href={href("/tidal/browse", { item: c.item_id, title: c.title })}>{c.title}</a>
           ))}
-        </div>
+        </TileRow>
       ) : s.layout === "artists" ? (
-        <div className="row-scroll artist-row">{s.items.map((c) => <ArtistCircle key={c.item_id} c={c} />)}</div>
+        <TileRow name={`tidal-${s.item_id}-${s.title}`} fold={false} className="row-scroll artist-row">{s.items.map((c) => <ArtistCircle key={c.item_id} c={c} />)}</TileRow>
       ) : (
-        <div className="row-scroll mix-row">{s.items.map((c) => <Card key={c.item_id} c={c} onPlay={onPlay} />)}</div>
+        <TileRow name={`tidal-${s.item_id}-${s.title}`} fold={false} className="row-scroll mix-row">{s.items.map((c) => <Card key={c.item_id} c={c} onPlay={onPlay} />)}</TileRow>
       )}
     </>
   );

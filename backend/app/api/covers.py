@@ -20,8 +20,11 @@ from fastapi import Path as PathParam
 from fastapi.responses import FileResponse
 
 from app.deps import SettingsDep
+from app.lms.client import LMSError
+from app.lms.tidal import TidalUnavailable
 from app.providers.base import ProviderError
 from app.providers.podcasts import PodcastError
+from app.services.tidal_photos import larger, picture_of
 
 router = APIRouter(tags=["covers"])
 log = logging.getLogger(__name__)
@@ -33,6 +36,7 @@ MISS_TTL_S = 2 * 24 * 3600
 TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif"}
 HEADERS = {"Cache-Control": "public, max-age=604800"}
 _locks: dict[str, asyncio.Lock] = {}
+_tidal_turn = asyncio.Semaphore(2)  # Lyrion answers one request at a time: leave it room for playback
 
 
 def _cached(cache_dir: Path, key: str) -> Path | None:
@@ -89,6 +93,29 @@ async def _serve(request: Request, settings, key: str, resolve) -> FileResponse:
     return FileResponse(path, headers=HEADERS)
 
 
+async def _tidal_photo(request: Request, cache_dir: Path, name: str, key: str) -> Path | None:
+    """TIDAL's picture of the artist of exactly this name, stored as <key>.<ext>; None without one."""
+    state = request.app.state
+    if not state.settings.tidal_enabled:
+        return None
+    try:
+        async with _tidal_turn:
+            picture = await picture_of(state.tidal, name)
+            if picture is None:
+                return None
+            resp = await state.lms.get_path(larger(picture))
+    except (TidalUnavailable, LMSError) as exc:
+        log.info("no TIDAL photo of %s: %s", name, exc)
+        return None
+    ctype = resp.headers.get("content-type", "").split(";")[0].strip()
+    if resp.status_code != 200 or ctype not in TYPES:
+        return None
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    path = cache_dir / f"{key}{TYPES[ctype]}"
+    path.write_bytes(resp.content)
+    return path
+
+
 @router.get("/api/covers/release-group/{mbid}")
 async def release_group_cover(request: Request, settings: SettingsDep, mbid: str = PathParam(pattern=MBID)):
     key = f"rg-{mbid}"
@@ -135,8 +162,12 @@ async def searched_cover(
 
 
 @router.get("/api/covers/artist/{mbid}")
-async def artist_cover(request: Request, settings: SettingsDep, mbid: str = PathParam(pattern=MBID)):
-    """Cover of the artist's best-known album – the tile picture for a recommendation."""
+async def artist_cover(
+    request: Request, settings: SettingsDep, mbid: str = PathParam(pattern=MBID),
+    name: str | None = Query(None, min_length=1, max_length=300),
+):
+    """Cover of the artist's best-known album – the tile picture for a recommendation. With the artist's `name`,
+    TIDAL's photo comes first: MusicBrainz allows one search a second, so a page full of covers takes long."""
     key = f"artist-{mbid}"
 
     async def resolve(cache_dir: Path) -> Path | None:
@@ -149,4 +180,16 @@ async def artist_cover(request: Request, settings: SettingsDep, mbid: str = Path
                 return path
         return None
 
-    return await _serve(request, settings, key, resolve)
+    if name is None:
+        return await _serve(request, settings, key, resolve)
+
+    async def photo(cache_dir: Path) -> Path | None:
+        if path := await _tidal_photo(request, cache_dir, name, f"face-{mbid}"):
+            return path
+        if (cover := _cached(cache_dir, key) or await resolve(cache_dir)) is None:
+            return None
+        path = cache_dir / f"face-{mbid}{cover.suffix}"
+        shutil.copyfile(cover, path)
+        return path
+
+    return await _serve(request, settings, f"face-{mbid}", photo)

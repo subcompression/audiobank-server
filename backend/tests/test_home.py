@@ -377,3 +377,24 @@ def test_parse_lead_drops_mediawiki_error_notices():
         "<p>Cite error: no reflist template.</p></div>"
     )
     assert [[s["t"] for s in p] for p in parse_lead(html)] == [["Julien Baker is a musician."]]
+
+def test_recent_plays_in_full(client):
+    """One entry per album, newest first, also when the albums are far back in the history."""
+    from datetime import timedelta
+
+    from app.db.models import PlayHistory
+    from app.services.enrichment import now_utc
+
+    async def seed():
+        async with client.app.state.db_sessionmaker() as session, session.begin():
+            start = now_utc()
+            for i in range(900):  # 90 albums with ten titles each
+                session.add(PlayHistory(player_id="p", title=f"T{i}", artist="A", album=f"Album {i // 10}",
+                                        played_at=start - timedelta(minutes=i)))
+
+    client.portal.call(seed)
+    items = client.get("/api/home/recent").json()
+    assert [i["album"] for i in items] == [f"Album {n}" for n in range(80)]
+    assert "_url" not in items[0]
+    assert len(client.get("/api/home/recent", params={"limit": 200}).json()) == 90
+    assert len(client.get("/api/home").json()["recent"]) == 16

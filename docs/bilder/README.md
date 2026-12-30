@@ -10,4 +10,4 @@ Die Screenshots zeigen fremde Inhalte. Für sie gilt **nicht** die AGPL dieses R
 | alle | Albumcover | bei den jeweiligen Rechteinhabern; sie zeigen nur, wie die App aussieht |
 
 Das direkte Lesen von Kritiken bei Pitchfork und Uncut ist ab Werk ausgeschaltet. Raum, Lautstärke und laufender Titel sind für
-die Bilder erfunden. Wer Rechte an einem Inhalt hat und ihn hier nicht sehen möchte, meldet sich bitte über ein Issue.
+die Bilder erfunden. Das Logo in der Kopfzeile wurde nachträglich durch das neue ersetzt. Wer Rechte an einem Inhalt hat und ihn hier nicht sehen möchte, meldet sich bitte über ein Issue.

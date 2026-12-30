@@ -31,6 +31,10 @@ class HostRateLimiter:
     def blocked_for(self, host: str) -> float:
         return max(0.0, self._blocked_until.get(host, 0.0) - time.monotonic())
 
+    def quiet_for(self, host: str) -> float:
+        """Seconds since the last paced request to this host."""
+        return time.monotonic() - self._last.get(host, float("-inf"))
+
     async def wait(self, host: str, min_interval_s: float) -> None:
         if min_interval_s <= 0:
             return
@@ -113,6 +117,11 @@ class ProviderHttp:
                     method, url, params=params, headers=headers, json=json,
                     timeout=timeout_s or httpx.USE_CLIENT_DEFAULT)
             except httpx.HTTPError as exc:
+                # a connection that was not made or had been closed meanwhile: once more
+                lost = isinstance(exc, httpx.ConnectError) or (
+                    method == "GET" and isinstance(exc, (httpx.RemoteProtocolError, httpx.ReadError)))
+                if lost and attempt == 0:
+                    continue
                 raise ProviderError(provider, f"{type(exc).__name__} for {host}") from exc  # not the path: it can be secret
             if resp.status_code not in (429, 503):
                 return resp

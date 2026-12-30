@@ -9,6 +9,7 @@
 | feedparser | BSD-2-Clause |
 | TypeScript | Apache-2.0 |
 | Schrift Inter (`@fontsource-variable/inter`) | SIL Open Font License 1.1 |
+| Umrisse der Buchstaben im Logo aus [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) (die Schrift selbst liegt nicht bei) | SIL Open Font License 1.1 |
 
 Alle Pakete der Oberfläche mit Fassung und Lizenz stehen in `frontend/package-lock.json`. Lyrion Music Server (GPL-2.0) und Caddy
 (Apache-2.0) laufen als eigene Programme daneben. Ihre Images kommen direkt von deren Anbietern.

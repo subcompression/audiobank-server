@@ -12,6 +12,7 @@ import { albumNote } from "../components/VersionBadge";
 import { SourceLine } from "../components/Editorial";
 import { More } from "../components/More";
 import { number, roleName } from "../format";
+import { TileRow } from "../components/TileRow";
 import { href, usePageState } from "../router";
 import { useAsync, useEditorialPolling } from "../state";
 import type { Appearance, ArtistView, BioSegment, LmsAlbum, TidalDiscography, TidalItem } from "../types";
@@ -242,7 +243,7 @@ function PopularBand({ artist, tidal }: { artist: ArtistView; tidal: TidalDiscog
       <aside className="band band-albums">
         <div className="band-inner">
           <h2 className="h-section">Empfohlene Alben</h2>
-          <div className="row-scroll">
+          <TileRow name="popular">
             {tidalAlbums.slice(0, 10).map((a) => {
               const to = tidalAlbumHref(a, artist.name);
               const cover = imageUrl(a.image, 300);
@@ -253,7 +254,7 @@ function PopularBand({ artist, tidal }: { artist: ArtistView; tidal: TidalDiscog
                   menu={{ kind: "album", artist: a.subtitle || artist.name, title: a.title, href: to, cover }} />
               );
             })}
-          </div>
+          </TileRow>
         </div>
       </aside>
     );
@@ -262,7 +263,7 @@ function PopularBand({ artist, tidal }: { artist: ArtistView; tidal: TidalDiscog
     <aside className="band band-albums">
       <div className="band-inner">
         <h2 className="h-section">Empfohlene Alben</h2>
-        <div className="row-scroll">
+        <TileRow name="popular">
           {albums.map((a) => {
             const to = a.album
               ? (a.album.lms_album_id ? href(`/album/lms/${a.album.lms_album_id}`) : href(`/album/${a.album.id}`))
@@ -277,7 +278,7 @@ function PopularBand({ artist, tidal }: { artist: ArtistView; tidal: TidalDiscog
                   year: a.year != null ? String(a.year) : null }} />
             );
           })}
-        </div>
+        </TileRow>
       </div>
     </aside>
   );
@@ -292,7 +293,7 @@ function CollaborationBand({ artist, tidal }: { artist: ArtistView; tidal: Tidal
     <aside className="band">
       <div className="band-inner">
         <h2 className="h-section">Gemeinsam mit <a className="artist-link" href={artistHref({ name: top.name })}>{top.name}</a></h2>
-        <div className="row-scroll">
+        <TileRow name="together">
           {top.records.slice(0, 10).map((r) => (
             <AlbumCard key={r.title} to={r.to}
               cover={<Cover src={r.cover} alt={r.title} />}
@@ -301,7 +302,7 @@ function CollaborationBand({ artist, tidal }: { artist: ArtistView; tidal: Tidal
               menu={{ kind: "album", artist: r.credit || artist.name, title: r.title, href: r.to, cover: r.cover,
                 year: r.year != null ? String(r.year) : null }} />
           ))}
-        </div>
+        </TileRow>
         {rest.length > 0 && (
           <div className="band-more">
             auch mit{" "}
@@ -496,8 +497,8 @@ function TidalRow({ title, items, max = 40, artistName = "" }: { title: string; 
   return (
     <section>
       <h2 className="h-section">{title} <span className="count">{items.length}</span></h2>
-      <div className="row-scroll">
-        {items.slice(0, max).map((a) => (
+      <TileRow name={`tidal-${title}`} max={max}>
+        {items.map((a) => (
           <AlbumCard key={a.item_id} to={tidalAlbumHref(a)}
             cover={<Cover src={imageUrl(a.image, 300)} alt={a.title} />}
             title={<>{a.title}</>}
@@ -505,7 +506,7 @@ function TidalRow({ title, items, max = 40, artistName = "" }: { title: string; 
             extra={[a.in_library && "In Bibliothek", a.explicit && "Explicit"].filter(Boolean).join(" · ") || undefined}
             menu={tidalAlbumMenu(a, tidalAlbumHref(a, artistName), artistName)} />
         ))}
-      </div>
+      </TileRow>
     </section>
   );
 }

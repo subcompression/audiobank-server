@@ -27,8 +27,8 @@ wenn man die App aus der Übersicht wischt. Spielt auf dem Handy selbst gerade e
 
 ## Im Auto (Android Auto)
 
-Ab Version 1.3 erscheint audiobank im Auto-Display mit vier Bereichen (mehr lässt Android Auto nicht zu): *Start* mit Weiterhören,
-zuletzt Gehörtem und Mixen, *Alben*, *Hörbücher* und *Podcasts*. *Alben* zeigt die neuesten zuerst und sortiert auch nach Künstler,
+Ab Version 1.3 erscheint audiobank im Auto-Display mit vier Bereichen (mehr lässt Android Auto nicht zu): *Start* mit zuletzt
+gehörter Musik, begonnenen Büchern und Folgen und den Mixen, *Alben*, *Hörbücher* und *Podcasts*. *Alben* zeigt die neuesten zuerst und sortiert auch nach Künstler,
 Titel, Jahr und Häufigkeit. Die App muss
 dafür nicht geöffnet sein. Abgespielt wird immer auf dem Handy, nie auf einem Lautsprecher zu Hause, auch wenn dort zuletzt einer
 gewählt war. Was auf dem Handy liegt, läuft ohne Verbindung; alles andere braucht unterwegs die zweite Adresse. Offline-Alben

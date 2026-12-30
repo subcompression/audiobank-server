@@ -52,15 +52,17 @@ from app.lms.events import LMSCliListener
 from app.lms.tidal import TidalClient
 from app.providers import build_providers
 from app.providers.http import ProviderHttp
-from app.providers.public_only import PublicOnly
+from app.providers.public_only import SLOW_TO_CONNECT, PublicOnly
+from app.providers.warm import KeepWarm, NoticePages
 from app.services.access_key import load_or_create
 from app.services.artist_groups import ArtistGroups
 from app.services.audiobook_files import AudiobookFiles
 from app.services.audiobooks import AudiobookService
 from app.services.concerts import ConcertService
-from app.services.enrichment import EnrichmentService
+from app.services.enrichment import OPENED_AT_ONCE, EnrichmentService
 from app.services.events import EventBus
 from app.services.favorites import FavoriteService
+from app.services.genre_discovery import GenreDiscovery
 from app.services.label_catalog import LabelCatalog
 from app.services.library_sync import LibrarySync
 from app.services.phone_player import PhoneClock, Relays
@@ -112,7 +114,7 @@ def create_app(
             transport=lms_transport,
         )
         own = {urlsplit(u).hostname or "" for u in (settings.nominatim_url, settings.overpass_url)}
-        http = ProviderHttp(settings.user_agent, transport=provider_transport or PublicOnly(allowed=own))
+        http = ProviderHttp(settings.user_agent, transport=provider_transport or PublicOnly(allowed=own, keep=SLOW_TO_CONNECT))
         providers = build_providers(settings, http)
         bus = EventBus()
         zones = ZoneSettingsService(sessionmaker, lms_client)
@@ -132,6 +134,7 @@ def create_app(
         app.state.db_sessionmaker = sessionmaker
         app.state.lms = lms_client
         app.state.http = http
+        app.state.keep_warm = KeepWarm(http)
         app.state.providers = providers
         app.state.bus = bus
         app.state.zones = zones
@@ -144,6 +147,7 @@ def create_app(
         app.state.concerts = ConcertService(sessionmaker, http, settings, app.state.user_stats)
         app.state.app_sources = AppSources(lms_client)
         app.state.label_catalog = LabelCatalog(http, settings.data_dir)
+        app.state.genre_discovery = GenreDiscovery(sessionmaker, lambda: app.state.providers, settings.data_dir)
         app.state.tidal = TidalClient(lms_client, default_player=settings.tidal_player_id)
         app.state.artist_groups = ArtistGroups(sessionmaker, lms_client)
         podcast_service = PodcastService(sessionmaker, lms_client, settings.data_dir,
@@ -182,6 +186,10 @@ def create_app(
             tasks.append(asyncio.create_task(scrobbler.send_loop(), name="listenbrainz"))
         if settings.background_enabled:
             tasks.append(asyncio.create_task(enrichment.run_worker(), name="enrichment"))
+            tasks.append(asyncio.create_task(app.state.keep_warm.run(), name="keep-warm"))
+            for n in range(OPENED_AT_ONCE):
+                tasks.append(asyncio.create_task(enrichment.run_worker(enrichment.opened), name=f"opened-{n}"))
+            tasks.append(asyncio.create_task(app.state.genre_discovery.run_loop(), name="genres-ahead"))
             tasks.append(asyncio.create_task(enrichment.backfill_artist_photos(), name="artist-photos"))
             tasks.append(asyncio.create_task(library_sync.run_loop(), name="library-sync"))
             if settings.tidal_enabled:
@@ -199,6 +207,7 @@ def create_app(
             for task in tasks:
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await task
+            await app.state.genre_discovery.aclose()
             if app.state.wish_reader:
                 await app.state.wish_reader.aclose()
             await app.state.audiobook_files.aclose()
@@ -218,6 +227,7 @@ def create_app(
             allow_headers=["*"],
         )
 
+    app.add_middleware(NoticePages)
     app.add_middleware(Guard, hosts=settings.allowed_host_list, origins=settings.cors_origin_list)
 
     @app.exception_handler(LMSUnavailable)

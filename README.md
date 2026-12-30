@@ -1,4 +1,9 @@
-# audiobank
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/bilder/logo-dunkel.svg">
+    <img src="docs/bilder/logo-hell.svg" alt="audiobank" width="320">
+  </picture>
+</h1>
 
 Selbstgehostetes, redaktionelles Frontend + Multiroom-Steuerung für **Lyrion Music Server**.
 Architektur: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · Cache-Schema: [docs/DB_SCHEMA.md](docs/DB_SCHEMA.md) · LMS-API: [docs/LMS_JSONRPC_SPEC.md](docs/LMS_JSONRPC_SPEC.md)

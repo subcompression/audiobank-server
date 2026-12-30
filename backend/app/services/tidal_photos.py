@@ -35,6 +35,22 @@ PICTURE = re.compile(r"^/imageproxy/https?%3A%2F%2Fresources\.tidal\.com%2F[^\s/
 NOT_ARTISTS = {"various artists", "various", "unknown artist", "verschiedene interpreten", "diverse", "va"}
 
 
+async def picture_of(tidal: TidalClient, name: str) -> str | None:
+    """The picture of the TIDAL artist of exactly this name (spelling aside). A joint credit
+    ("Ella Fitzgerald, Joe Pass") gets the picture of the first artist named."""
+    for wanted in (display_name(name), *credit_parts(name)[:1]):
+        found = await tidal.search(wanted, limit=10, kinds=("artists",))
+        for a in found["artists"]:
+            if artist_key(a.title) == artist_key(wanted) and PICTURE.match(a.image or ""):
+                return a.image
+    return None
+
+
+def larger(picture: str) -> str:
+    """The same picture in the size for artist tiles."""
+    return re.sub(r"/image\.\w+$", "/image_600x600_o.jpg", picture)
+
+
 class TidalPhotos:
     def __init__(self, sessionmaker, tidal: TidalClient, groups: ArtistGroups, sync: LibrarySync) -> None:
         self.sm = sessionmaker
@@ -43,14 +59,7 @@ class TidalPhotos:
         self.sync = sync
 
     async def picture(self, name: str) -> str | None:
-        """The picture of the TIDAL artist of exactly this name (spelling aside). A joint credit
-        ("Ella Fitzgerald, Joe Pass") gets the picture of the first artist named."""
-        for wanted in (display_name(name), *credit_parts(name)[:1]):
-            found = await self.tidal.search(wanted, limit=10, kinds=("artists",))
-            for a in found["artists"]:
-                if artist_key(a.title) == artist_key(wanted) and PICTURE.match(a.image or ""):
-                    return a.image
-        return None
+        return await picture_of(self.tidal, name)
 
     async def run(self) -> int:
         """Look up every library artist without a photo once; returns how many were found."""

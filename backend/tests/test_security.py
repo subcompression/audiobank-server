@@ -48,6 +48,48 @@ def test_public_only():
     assert _get("http://intern.example.com/", [], allowed=["intern.example.com"]).text == "ok"
 
 
+def test_kept_hosts_have_connections_of_their_own():
+    """Both names lead to one address: a connection made for one must never serve the other."""
+    pools = []
+
+    def pool():
+        pools.append([])
+        return httpx.MockTransport(lambda r, mine=pools[-1]: mine.append(r.headers["host"]) or httpx.Response(200))
+
+    async def names(host, port):
+        return ["93.184.216.34"]
+
+    async def go():
+        transport = PublicOnly(httpx.MockTransport(lambda r: httpx.Response(204)), resolve=names,
+                               keep=["a.example.com", "b.example.com"], kept=pool)
+        async with httpx.AsyncClient(transport=transport) as c:
+            return [(await c.get(f"https://{h}.example.com/")).status_code for h in "abac"]
+
+    assert asyncio.run(go()) == [200, 200, 200, 204]
+    assert pools == [["a.example.com", "a.example.com"], ["b.example.com"]]
+
+
+def test_kept_hosts_give_up_connecting_early():
+    limits = []
+
+    def hang(request):
+        limits.append(request.extensions["timeout"])
+        raise httpx.ConnectTimeout("hangs", request=request)
+
+    async def names(host, port):
+        return ["93.184.216.34", "2606:2800:220:1::1"]
+
+    async def go():
+        transport = PublicOnly(httpx.MockTransport(hang), resolve=names, keep=["a.example.com"],
+                               kept=lambda: httpx.MockTransport(hang))
+        async with httpx.AsyncClient(transport=transport, timeout=30) as c:
+            await c.get("https://a.example.com/")
+
+    with pytest.raises(httpx.ConnectError):  # not a timeout: ProviderHttp tries it once more
+        asyncio.run(go())
+    assert [(t["connect"], t["read"]) for t in limits] == [(12.0, 30)]
+
+
 @pytest.mark.parametrize("host,ok", [
     ("192.168.178.20:8000", True), ("[fd00::1]:8000", True), ("nuc:8000", True), ("nuc.fritz.box", True), ("nuc.tail1234.ts.net", True),
     ("boese.example", False), ("192.168.178.20.boese.example", False), ("fritz.box.boese.example:8000", False), ("", False)])

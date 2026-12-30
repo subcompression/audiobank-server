@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { api } from "../api";
 import { GridLoading, Problem } from "../components/States";
 import { artistHref } from "../components/ArtistLink";
@@ -18,6 +19,15 @@ function initialsOf(name: string): string {
 export function GenreView({ tag }: { tag: string }) {
   const { data, error, loading, reload } = useAsync((s) => api.genre(tag, s), [tag], `genre-${tag}`);
   const fresh = useAsync((s) => api.genreDiscover(tag, s), [tag], `genre-new-${tag}`);
+  const more = fresh.data?.searching === true;
+  const { reload: askAgain } = fresh;
+  useEffect(() => {
+    if (!more || fresh.loading) return;
+    const t = setTimeout(askAgain, 1200);
+    return () => clearTimeout(t);
+  }, [more, fresh.loading, askAgain]);
+  // what is already on the page keeps its place while more arrives
+  const seen = useRef<{ tag: string; tiles: Tile[] }>({ tag, tiles: [] });
   const [all, setAll] = usePageState("all", false);
 
   if (loading && !data) return <div className="page"><Skeleton h={24} w="40%" /><GridLoading /></div>;
@@ -26,8 +36,12 @@ export function GenreView({ tag }: { tag: string }) {
   const mine: Tile[] = data.artists.filter((a) => a.in_library).map((a) => ({ ...a, key: String(a.id) }));
   // artists audiobank already knows but you don't own stand in when the wider search finds nothing
   const known: Tile[] = data.artists.filter((a) => !a.in_library).map((a) => ({ ...a, key: String(a.id) }));
-  const found: Tile[] = (fresh.data?.artists ?? []).map((a) => ({ ...a, key: a.mbid }));
-  const searching = fresh.loading && !fresh.data;
+  if (seen.current.tag !== tag) seen.current = { tag, tiles: [] };
+  const latest = fresh.data?.tag === data.tag ? fresh.data.artists : [];
+  const placed = new Set(seen.current.tiles.map((t) => t.key));
+  seen.current.tiles = [...seen.current.tiles, ...latest.filter((a) => !placed.has(a.mbid)).map((a) => ({ ...a, key: a.mbid }))];
+  const found = seen.current.tiles;
+  const searching = !found.length && (more || (fresh.loading && !fresh.data));
   const others = found.length ? found : known;
   const shown = all ? others : others.slice(0, 12);
 
@@ -42,6 +56,7 @@ export function GenreView({ tag }: { tag: string }) {
           {searching ? (
             <><p className="small muted" role="status">Künstler werden gesucht …</p><GridLoading n={6} /></>
           ) : <PeopleGrid artists={shown} />}
+          {more && !searching && <p className="small muted" role="status">Weitere Künstler werden gesucht …</p>}
           {!searching && others.length > shown.length && (
             <div className="btn-row" style={{ marginTop: 16 }}>
               <button className="btn" onClick={() => setAll(true)}>Alle {others.length} zeigen</button>
@@ -80,7 +95,7 @@ function PeopleGrid({ artists }: { artists: Tile[] }) {
       {artists.map((a) => (
         <a key={a.key} className="person" href={artistHref({ id: a.id, name: a.name, mbid: a.mbid })}>
           <Photo name={a.name}
-            src={a.mbid ? `/api/covers/artist/${a.mbid}` : a.has_image ? `/api/artists/${a.id}/image` : null} />
+            src={a.mbid ? `/api/covers/artist/${a.mbid}?name=${encodeURIComponent(a.name)}` : a.has_image ? `/api/artists/${a.id}/image` : null} />
           <span className="name">{a.name}</span>
           {a.like && <span className="on">wie {a.like}</span>}
         </a>

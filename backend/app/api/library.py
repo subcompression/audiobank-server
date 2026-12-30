@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import re
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -39,7 +38,7 @@ from app.deps import LMS, Bus, Enrichment, Groups, LibrarySyncDep, SettingsDep, 
 from app.providers.base import ProviderError
 from app.providers.wikipedia import IMAGE_HOSTS, allowed_thumb, is_wiki_error
 from app.services.enrichment import PRIO_CREDITS, PRIO_USER, as_utc, now_utc
-from app.services.tidal_photos import PICTURE
+from app.services.tidal_photos import PICTURE, larger
 from app.services.tidal_photos import SOURCE as TIDAL_PHOTO
 
 router = APIRouter(tags=["library"])
@@ -575,7 +574,7 @@ async def artist_image(artist_id: int, request: Request, settings: SettingsDep, 
             .order_by(ArtistBio.source == TIDAL_PHOTO).limit(1)
         )
     if url and PICTURE.match(url):
-        resp = await lms.get_path(re.sub(r"/image\.\w+$", "/image_600x600_o.jpg", url))
+        resp = await lms.get_path(larger(url))
         if resp.status_code != 200 or not resp.headers.get("content-type", "").startswith("image/"):
             raise HTTPException(404, "no image")
         return Response(resp.content, media_type=resp.headers["content-type"],
@@ -631,7 +630,7 @@ async def library_status(sync: LibrarySyncDep, enrichment: Enrichment, bus: Bus)
     return {
         "last_sync": sync.last_run,
         "last_result": sync.last_result,
-        "enrichment_queue": enrichment.queue.qsize(),
+        "enrichment_queue": enrichment.queue.qsize() + enrichment.opened.qsize(),
         "enrichment_current": enrichment.current,
         "lms_events_connected": bus.connected,
     }

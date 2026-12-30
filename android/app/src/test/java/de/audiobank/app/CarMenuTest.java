@@ -72,11 +72,11 @@ public class CarMenuTest {
         List<CarMenu.Entry> got = CarMenu.load(CarMenu.RECENT, CarMenuTest::get, KEPT);
         assertEquals(5, got.size());
         assertEquals("mix:4", got.get(4).id);
-        assertEquals("local:1000000000010", got.get(0).id);
-        assertEquals("episode:9", got.get(1).id);
-        assertEquals("album:5", got.get(2).id);
-        assertEquals("/api/lms/image?size=512&path=%2Fimageproxy%2Fa%20b%2Fc.jpg", got.get(3).picture);
-        CarMenu.Command c = CarMenu.command(got.get(3).id);
+        assertEquals("album:5", got.get(0).id);
+        assertEquals("local:1000000000010", got.get(2).id);
+        assertEquals("episode:9", got.get(3).id);
+        assertEquals("/api/lms/image?size=512&path=%2Fimageproxy%2Fa%20b%2Fc.jpg", got.get(1).picture);
+        CarMenu.Command c = CarMenu.command(got.get(1).id);
         assertEquals("/album", c.path);
         assertEquals("Slint", c.body.getString("artist"));
         assertEquals("Spiderland", c.body.getString("title"));

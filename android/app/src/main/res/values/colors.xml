@@ -3,4 +3,5 @@
     <color name="back">#FFFFFF</color>
     <color name="text">#111111</color>
     <color name="text2">#666666</color>
+    <color name="logo">#000000</color>
 </resources>

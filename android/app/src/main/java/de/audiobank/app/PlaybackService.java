@@ -86,8 +86,9 @@ public final class PlaybackService extends MediaBrowserService implements Hub.Li
     private static final Uri CAR = Uri.parse("content://androidx.car.app.connection");
     private static final String CAR_CHANGED = "androidx.car.app.connection.action.CAR_CONNECTION_UPDATED";
     private static final int CAR_PROJECTION = 2; // Android Auto
+    private static final String ANDROID_AUTO = "com.google.android.projection.gearhead";
     /** Besides Android's own parts: Android Auto and the assistants. */
-    private static final Set<String> GUESTS = Set.of("com.google.android.projection.gearhead",
+    private static final Set<String> GUESTS = Set.of(ANDROID_AUTO,
             "com.google.android.googlequicksearchbox", "com.google.android.apps.bard", "com.google.android.carassistant");
     private static final int LIST = 1; // styles of Android Auto
     private static final int GRID = 2;
@@ -95,6 +96,8 @@ public final class PlaybackService extends MediaBrowserService implements Hub.Li
     private static final long PROBLEM_MS = 8000; // how long it is shown
     private static final long LOOK_AGAIN_MS = 15_000;
     private static final long SKIP_MS = 30_000;
+    private static final long SILENT_MS = 1500;
+    private static final long RECORDED_MS = 20_000; // by then the server lists what began to play
 
     private Hub hub;
     private Episodes episodes;
@@ -126,6 +129,14 @@ public final class PlaybackService extends MediaBrowserService implements Hub.Li
             lookForCar();
         }
     };
+    private boolean ours; // the phone's music came from PhoneStream last, not from the page
+    private boolean suspicious;
+    private final Runnable notSilent = () -> {
+        suspicious = false;
+        if (silent()) onPhone(CarMenu.text(track(), "title"), zone -> {}); // it plays already, only nobody listens
+    };
+    private String heardAlbum = "";
+    private final Runnable refreshRecent = () -> notifyChildrenChanged(CarMenu.RECENT);
     private final Runnable newNetwork = this::reconnect;
     private final ConnectivityManager.NetworkCallback network = new ConnectivityManager.NetworkCallback() {
         @Override
@@ -200,6 +211,7 @@ public final class PlaybackService extends MediaBrowserService implements Hub.Li
         main.removeCallbacks(giveUp);
         waiting = false;
         started = false;
+        ours = false;
         episodes.stop();
         stream.stop();
         hold(false);
@@ -268,6 +280,20 @@ public final class PlaybackService extends MediaBrowserService implements Hub.Li
         }
         if (wanted != null && whenReady == null && commandDone && playing) settled(null);
 
+        if (silent() != suspicious) {
+            suspicious = !suspicious;
+            main.removeCallbacks(notSilent);
+            if (suspicious) main.postDelayed(notSilent, SILENT_MS);
+        }
+        if (playing && hub.car() && track() != null) {
+            String now = artist() + '\n' + album();
+            if (wanted == null && !now.equals(heardAlbum)) {
+                heardAlbum = now;
+                main.removeCallbacks(refreshRecent);
+                main.postDelayed(refreshRecent, RECORDED_MS);
+            }
+        }
+
         Zones.Target t = hub.target();
         boolean onPhone = hub.offlinePlaying || t.kind == Zones.Kind.THIS_PHONE;
         if (playing && onPhone) {
@@ -281,6 +307,13 @@ public final class PlaybackService extends MediaBrowserService implements Hub.Li
         routeVolume(t);
         showState(playing);
         showTitle();
+    }
+
+    /** In the car the server plays to this phone, but the phone has no connection for the sound. */
+    private boolean silent() {
+        Zones.Target t = hub.target();
+        return hub.car() && t.playing && t.kind == Zones.Kind.THIS_PHONE && !PhoneStream.active
+                && wanted == null && !hub.offlinePlaying && !episodes.owns();
     }
 
     /** The keys go to the speaker if its volume may be changed; otherwise they stay the phone's own. */
@@ -472,10 +505,27 @@ public final class PlaybackService extends MediaBrowserService implements Hub.Li
 
     // ------------------------------------------------------------ buttons
 
+    /**
+     * From a session button. Android Auto presses play as soon as the car is back, often before Android says that
+     * there is a car: it always means this phone, never the speaker that the page has chosen.
+     */
+    private void press(String action) {
+        boolean byCar = Build.VERSION.SDK_INT >= 28 && ANDROID_AUTO.equals(session.getCurrentControllerInfo().getPackageName());
+        if (byCar && !hub.car() && !hub.offlinePlaying) {
+            if (action.equals("pause")) { // leave() has done that
+                if (hub.onThisPhone()) run(action);
+                return;
+            }
+            hub.setCar(true, carConnected);
+            action = "play";
+        }
+        run(action);
+    }
+
     private void run(String action) {
         problem = null;
         if (action.equals("play") && hub.onThisPhone() && stream.playByHand()) return;
-        if (action.equals("play") && hub.car()) {
+        if (action.equals("play") && (hub.car() || ours && hub.onThisPhone() && !hub.offlineShown)) {
             goOn();
             return;
         }
@@ -499,12 +549,12 @@ public final class PlaybackService extends MediaBrowserService implements Hub.Li
     private final class Buttons extends MediaSession.Callback {
         @Override
         public void onPlay() {
-            run("play");
+            press("play");
         }
 
         @Override
         public void onStop() {
-            run("pause");
+            press("pause");
         }
 
         @Override
@@ -525,17 +575,17 @@ public final class PlaybackService extends MediaBrowserService implements Hub.Li
 
         @Override
         public void onPause() {
-            run("pause");
+            press("pause");
         }
 
         @Override
         public void onSkipToNext() {
-            run("next");
+            press("next");
         }
 
         @Override
         public void onSkipToPrevious() {
-            run("previous");
+            press("previous");
         }
 
         @Override
@@ -650,6 +700,7 @@ public final class PlaybackService extends MediaBrowserService implements Hub.Li
                 if (connected) {
                     hub.setCar(true, true);
                     reconnect();
+                    refreshRecent.run();
                 } else {
                     leave();
                 }
@@ -661,6 +712,7 @@ public final class PlaybackService extends MediaBrowserService implements Hub.Li
     private void leave() {
         if (!hub.car()) return;
         if (episodes.owns()) episodes.pause();
+        else if (PhoneStream.active) stream.pauseByHand(); // told until the server has heard it
         else if (hub.playing()) hub.transport("pause");
         settled(null);
         stream.stop();
@@ -744,6 +796,7 @@ public final class PlaybackService extends MediaBrowserService implements Hub.Li
                     return;
                 }
                 hold(true);
+                ours = true;
                 stream.start(base, hub.phoneId(), hub.phoneName());
             });
         });

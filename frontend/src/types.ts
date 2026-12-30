@@ -601,6 +601,8 @@ export interface GenreView {
 export interface GenreDiscovery {
   tag: string;
   complete: boolean;
+  /** more is on its way: ask again */
+  searching?: boolean;
   artists: { name: string; mbid: string; like: string | null }[];
 }
 

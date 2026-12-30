@@ -172,17 +172,25 @@ class ListenBrainzProvider(ArtistContextProvider):
                     out[row["artist_mbid"]] = (row.get("total_user_count"), row.get("total_listen_count"))
         return out
 
+    async def _ask(self, url: str, **params: Any) -> Any:
+        """The answer of a lookup. Now and then ListenBrainz says 200 with something unreadable: once more."""
+        for last in (False, True):
+            resp = await self.http.get(self.name, url, params=params, min_interval_s=LB_INTERVAL_S)
+            try:
+                return _json(self.name, resp)
+            except ProviderError:
+                if last or resp.is_error:
+                    raise
+        return None  # pragma: no cover
+
     async def artists_with_tag(self, tag: str, mbids: list[str]) -> list[dict]:
         """Which of these artists carry the genre. Each: mbid, name, share (votes for this tag
         relative to the artist's strongest tag, 0..1)."""
         out = []
         for i in range(0, len(mbids), METADATA_BATCH):
-            resp = await self.http.get(
-                self.name, ARTIST_METADATA_URL,
-                params={"artist_mbids": ",".join(mbids[i:i + METADATA_BATCH]), "inc": "tag"},
-                min_interval_s=LB_INTERVAL_S,
-            )
-            for a in _json(self.name, resp) or []:
+            for a in await self._ask(
+                ARTIST_METADATA_URL, artist_mbids=",".join(mbids[i:i + METADATA_BATCH]), inc="tag"
+            ) or []:
                 votes = {t["tag"].lower(): t.get("count") or 0 for t in (a.get("tag") or {}).get("artist") or []}
                 if votes.get(tag, 0) > 0:
                     out.append({"mbid": a["artist_mbid"], "name": a["name"], "share": votes[tag] / max(votes.values())})
@@ -191,19 +199,15 @@ class ListenBrainzProvider(ArtistContextProvider):
     async def tag_radio_artists(self, tag: str) -> list[str]:
         """Artist ids behind a selection of recordings with this tag, obscure to well known. The tag may
         belong to a single song or album, so check the artists with artists_with_tag()."""
-        resp = await self.http.get(
-            self.name, TAG_RADIO_URL, min_interval_s=LB_INTERVAL_S,
-            params={"tag": tag, "operator": "OR", "pop_begin": 10, "pop_end": 100, "count": TAG_RADIO_RECORDINGS},
-        )
-        ids = [r["recording_mbid"] for r in _json(self.name, resp) or [] if r.get("recording_mbid")]
+        songs = await self._ask(
+            TAG_RADIO_URL, tag=tag, operator="OR", pop_begin=10, pop_end=100, count=TAG_RADIO_RECORDINGS)
+        ids = [r["recording_mbid"] for r in songs or [] if r.get("recording_mbid")]
         found: dict[str, None] = {}
-        for i in range(0, len(ids), METADATA_BATCH):
-            resp = await self.http.get(
-                self.name, RECORDING_METADATA_URL,
-                params={"recording_mbids": ",".join(ids[i:i + METADATA_BATCH]), "inc": "artist"},
-                min_interval_s=LB_INTERVAL_S,
-            )
-            for rec in (_json(self.name, resp) or {}).values():
+        answers = await asyncio.gather(*(
+            self._ask(RECORDING_METADATA_URL, recording_mbids=",".join(ids[i:i + METADATA_BATCH]), inc="artist")
+            for i in range(0, len(ids), METADATA_BATCH)))
+        for answer in answers:
+            for rec in (answer or {}).values():
                 for a in ((rec.get("artist") or {}).get("artists") or [])[:1]:
                     found[a["artist_mbid"]] = None
         return list(found)

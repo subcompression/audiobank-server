@@ -221,6 +221,19 @@ class WikipediaProvider(BioProvider):
             return
         bio.image_url, bio.image_page = wikidata_image(entity)
 
+    async def item_of(self, mbid: str) -> str | None:
+        """The Wikidata item that names this MusicBrainz artist id: the exact person without asking MusicBrainz.
+        None when there is none, or more than one."""
+        resp = await self.http.get(
+            self.name, "https://www.wikidata.org/w/api.php", min_interval_s=WIKI_INTERVAL_S,
+            params={"action": "query", "list": "search", "srsearch": f"haswbstatement:P434={mbid}",
+                    "srlimit": 2, "format": "json"},
+        )
+        if resp.is_error:
+            raise ProviderError(self.name, f"wikidata HTTP {resp.status_code}")
+        found = [r["title"] for r in (resp.json().get("query") or {}).get("search") or []]
+        return found[0] if len(found) == 1 and _QID.match(found[0]) else None
+
     async def _entity(self, qid: str) -> dict:
         resp = await self.http.get(
             self.name, f"https://www.wikidata.org/wiki/Special:EntityData/{qid}.json", min_interval_s=WIKI_INTERVAL_S
@@ -336,7 +349,7 @@ class WikipediaProvider(BioProvider):
         )
         resp = await self.http.get(
             self.name, SPARQL_URL, params={"query": sparql, "format": "json"},
-            headers={"Accept": "application/sparql-results+json"}, min_interval_s=1.0,
+            headers={"Accept": "application/sparql-results+json"}, min_interval_s=1.0, timeout_s=12.0,
         )
         if resp.is_error:
             raise ProviderError(self.name, f"wikidata sparql HTTP {resp.status_code}")

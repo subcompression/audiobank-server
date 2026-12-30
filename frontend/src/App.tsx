@@ -18,7 +18,7 @@ import { useZone } from "./state";
 import { AlbumById, AlbumByLms, AlbumByName, TidalAlbum } from "./views/Album";
 import { ArtistById, ArtistByLms, ArtistByName } from "./views/Artist";
 import { GenreView } from "./views/Genre";
-import { DiscoverView, HomeView, LaterView } from "./views/Home";
+import { ActivityView, DiscoverView, HomeView, LaterView } from "./views/Home";
 import { LabelView } from "./views/Label";
 import { MixView, StreamMixView } from "./views/Mix";
 import { ArtistsView } from "./views/Artists";
@@ -30,6 +30,7 @@ import { AudiobooksView, AudiobookView } from "./views/Audiobooks";
 import { PodcastById, PodcastPreview, PodcastsView } from "./views/Podcasts";
 import { RadioView } from "./views/Radio";
 import { SearchView, Suggestions } from "./views/Search";
+import { Wordmark } from "./components/Wordmark";
 import { ServiceAlbum } from "./views/Service";
 
 
@@ -80,7 +81,7 @@ export function App() {
     <div className={`app${route.name === "now" && !local ? " now" : ""}${offlinePlaying ? " offline-on" : local ? " no-bar" : ""}`}>
       <header className="topbar">
         <NavMenu route={route.name} />
-        <a href="#/home" className="brand" aria-label="audiobank – Start">audiobank</a>
+        <a href="#/home" className="brand" aria-label="audiobank – Start"><Wordmark /></a>
         {searchOpen && route.name !== "search" ? (
           <TopbarSearch onClose={() => setSearchOpen(false)} />
         ) : (
@@ -139,6 +140,8 @@ function view(route: Route, openZones: () => void) {
     case "stream-mix":
       return <StreamMixView key={route.url} itemId={route.itemId} url={route.url} title={route.title}
         subtitle={route.subtitle} image={route.image} kind={route.kind} />;
+    case "activity":
+      return <ActivityView tab={route.tab} />;
     case "later":
       return <LaterView />;
     case "favorites":

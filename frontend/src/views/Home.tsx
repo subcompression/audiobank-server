@@ -11,13 +11,14 @@ import { attempt } from "../components/notify";
 import { StatsBlock } from "../components/StatsBlock";
 import { albumNote } from "../components/VersionBadge";
 import { number } from "../format";
+import { TileRow } from "../components/TileRow";
 import { href, usePageState } from "../router";
 import { useAsync, useZone } from "../state";
 import { Bookmark } from "../components/icons";
 import { Toast } from "../components/Toast";
 import { MixCollage } from "./Mix";
 import { episodeDate, episodeLength, PODCASTS_CHANGED, useEpisodeActions } from "./Podcasts";
-import type { ConcertItem, DiscoverItem, LaterItem, Mix, Mixes, NewReleaseItem, RecentPlay, SavedConcert, TidalItem } from "../types";
+import type { ConcertItem, DiscoverItem, LaterItem, LmsAlbum, Mix, Mixes, NewReleaseItem, RecentPlay, SavedConcert, TidalItem } from "../types";
 import { genreHref } from "./Genre";
 
 const TYPE_NAMES: Record<string, string> = { EP: "EP", Single: "Single", Live: "Live", Soundtrack: "Soundtrack", Remix: "Remix" };
@@ -52,6 +53,67 @@ function recentHref(p: RecentPlay): string {
   return href("/album/by-name", { artist: p.artist ?? "", title: p.album ?? p.title ?? "" });
 }
 
+const recentKey = (p: RecentPlay) => `${p.podcast?.episode ?? p.album_id ?? p.album}-${p.played_at}`;
+
+/** Something played lately: an album (or title) or a podcast episode. */
+function RecentTile({ p }: { p: RecentPlay }) {
+  return p.podcast ? (
+    <AlbumCard to={p.podcast.feed_id !== null ? href(`/podcast/${p.podcast.feed_id}`) : href("/podcast", { url: p.podcast.feed_url, img: p.podcast.image_url })}
+      cover={<Cover src={p.podcast.image} alt={p.podcast.feed_title} />}
+      title={p.podcast.episode}
+      artist={p.podcast.feed_title}
+      extra={`${ago(p.played_at)} · Podcast`} />
+  ) : (
+    <AlbumCard to={recentHref(p)}
+      cover={<Cover src={imageUrl(p.artwork_url, 300) ?? coverUrl(p.coverid, 300)} alt={p.album ?? ""}
+        find={{ artist: p.artist, album: p.album }} />}
+      title={p.album ?? p.title ?? ""}
+      artist={<ArtistLinks name={p.artist} />}
+      extra={[ago(p.played_at), RECENT_BADGE[p.source]].filter(Boolean).join(" · ")}
+      menu={{ kind: "album", artist: p.artist ?? "", title: p.album ?? p.title ?? "", href: recentHref(p),
+        cover: imageUrl(p.artwork_url, 300) ?? coverUrl(p.coverid, 300), lmsAlbumId: p.lms_album_id }} />
+  );
+}
+
+function AddedTile({ a }: { a: LmsAlbum }) {
+  return (
+    <AlbumCard to={href(`/album/lms/${a.id}`)}
+      cover={<Cover src={coverUrl(a.artwork_track_id, 300)} alt={a.album} find={{ artist: a.artist, album: a.album }} />}
+      title={a.album}
+      artist={<ArtistLinks name={a.artist} lmsIds={a.artist_id} />}
+      extra={albumNote(a)} menu={lmsAlbumMenu(a)} />
+  );
+}
+
+const ACTIVITY_LIMIT = 80;
+
+/** "Letzte Aktivität" in full: the last 80 played and the last 80 added. */
+export function ActivityView({ tab }: { tab: "played" | "added" }) {
+  const played = useAsync((s) => api.recentPlays(ACTIVITY_LIMIT, s), [], "activity-played");
+  // files and streamed copies of an album come back as one entry: ask for a few more
+  const added = useAsync((s) => api.lmsAlbums({ sort: "new", limit: ACTIVITY_LIMIT + 40 }, s), [], "activity-added");
+  const { data, loading, error, reload } = tab === "added" ? added : played;
+  const open = (t: string) => window.location.replace(href("/activity", { tab: t }));
+  return (
+    <div className="page">
+      <h1 className="h-display">Letzte Aktivität</h1>
+      <div className="tabs-line" role="tablist">
+        <button role="tab" aria-selected={tab === "played"} className={tab === "played" ? "on" : ""} onClick={() => open("played")}>Wiedergegeben</button>
+        <button role="tab" aria-selected={tab === "added"} className={tab === "added" ? "on" : ""} onClick={() => open("added")}>Hinzugefügt</button>
+      </div>
+      {loading && !data ? <GridLoading /> : !data ? <Problem error={error ?? ""} retry={reload} /> : !data.length ? (
+        <p className="muted">{tab === "added" ? "Noch keine Alben in deiner Bibliothek." : "Sobald du Musik hörst, erscheint sie hier."}</p>
+      ) : (
+        <div className="grid">
+          {tab === "added"
+            ? (added.data ?? []).slice(0, ACTIVITY_LIMIT).map((a) => <AddedTile key={a.id} a={a} />)
+            : (played.data ?? []).map((p) => <RecentTile key={recentKey(p)} p={p} />)}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function HomeView() {
   const { data: home, loading, error, reload } = useAsync((s) => api.home(s), [], "home");
   const added = useAsync((s) => api.lmsAlbums({ sort: "new", limit: 18 }, s), [], "home-added");
@@ -80,7 +142,10 @@ export function HomeView() {
     <div className="page">
       <aside className="band band-albums home-activity">
         <div className="band-inner">
-          <h2 className="h-section">Letzte Aktivität</h2>
+          <div className="sec-head">
+            <h2 className="h-section">Letzte Aktivität</h2>
+            <a className="artist-link" href={href("/activity", { tab: activityTab })}>Alle ansehen</a>
+          </div>
           <div className="band-tabs" role="tablist">
             <button role="tab" aria-selected={activityTab === "played"} className={activityTab === "played" ? "on" : ""}
               onClick={() => setActivityTab("played")}>Wiedergegeben</button>
@@ -90,40 +155,18 @@ export function HomeView() {
         {activityTab === "added" ? added.loading && !added.data ? <Skeleton h={224} /> : !added.data ? (
           <Problem error={added.error ?? ""} retry={added.reload} />
         ) : (
-          <div className="row-scroll">
-            {added.data.map((a) => (
-              <AlbumCard key={a.id} to={href(`/album/lms/${a.id}`)}
-                cover={<Cover src={coverUrl(a.artwork_track_id, 300)} alt={a.album}
-                  find={{ artist: a.artist, album: a.album }} />}
-                title={a.album}
-                artist={<ArtistLinks name={a.artist} lmsIds={a.artist_id} />}
-                extra={albumNote(a)} menu={lmsAlbumMenu(a)} />
-            ))}
-          </div>
+          <TileRow key="added" name="added" fold={false}>
+            {added.data.map((a) => <AddedTile key={a.id} a={a} />)}
+          </TileRow>
         ) : loading && !home ? (
           <Skeleton h={224} />
         ) : !home ? (
           <Problem error={error ?? ""} retry={reload} />
         ) : home.recent.length ? (
-          <div className="row-scroll">
+          <TileRow key="recent" name="recent" fold={false}>
             <ContinueCard />
-            {recent.map((p) => p.podcast ? (
-              <AlbumCard key={`pod-${p.podcast.episode}-${p.played_at}`} to={p.podcast.feed_id !== null ? href(`/podcast/${p.podcast.feed_id}`) : href("/podcast", { url: p.podcast.feed_url, img: p.podcast.image_url })}
-                cover={<Cover src={p.podcast.image} alt={p.podcast.feed_title} />}
-                title={p.podcast.episode}
-                artist={p.podcast.feed_title}
-                extra={`${ago(p.played_at)} · Podcast`} />
-            ) : (
-              <AlbumCard key={`${p.album_id ?? p.album}-${p.played_at}`} to={recentHref(p)}
-                cover={<Cover src={imageUrl(p.artwork_url, 300) ?? coverUrl(p.coverid, 300)} alt={p.album ?? ""}
-                  find={{ artist: p.artist, album: p.album }} />}
-                title={p.album ?? p.title ?? ""}
-                artist={<ArtistLinks name={p.artist} />}
-                extra={[ago(p.played_at), RECENT_BADGE[p.source]].filter(Boolean).join(" · ")}
-                menu={{ kind: "album", artist: p.artist ?? "", title: p.album ?? p.title ?? "", href: recentHref(p),
-                  cover: imageUrl(p.artwork_url, 300) ?? coverUrl(p.coverid, 300), lmsAlbumId: p.lms_album_id }} />
-            ))}
-          </div>
+            {recent.map((p) => <RecentTile key={recentKey(p)} p={p} />)}
+          </TileRow>
         ) : (
           <p>Sobald du Musik hörst, erscheint sie hier.</p>
         )}
@@ -144,7 +187,7 @@ export function HomeView() {
       <Reserve name="random">{random.loading && !random.data ? <Waiting /> : random.data && random.data.length > 0 && (
         <section>
           <h2 className="h-section">Wiederentdecken</h2>
-          <div className="swipe-grid">
+          <TileRow name="random" className="swipe-grid">
             {random.data.map((a) => (
               <AlbumCard key={a.id} to={href(`/album/lms/${a.id}`)}
                 cover={<Cover src={coverUrl(a.artwork_track_id, 400)} alt={a.album}
@@ -153,7 +196,7 @@ export function HomeView() {
                 artist={<ArtistLinks name={a.artist} lmsIds={a.artist_id} />}
                 extra={albumNote(a)} menu={lmsAlbumMenu(a)} />
             ))}
-          </div>
+          </TileRow>
           <div className="btn-row" style={{ marginTop: 16 }}>
             <button className="btn" onClick={() => setShuffle((n) => n + 1)}>Neu mischen</button>
           </div>
@@ -204,7 +247,7 @@ function DailyPick({ data }: { data: Mixes["daily"] }) {
           </div>
         </div>
         <h2 className="h-section">Tägliche Empfehlungen</h2>
-        <div className="row-scroll">
+        <TileRow name="daily">
           {data.items.map((i) => i.kind === "release" ? (
             <AlbumCard key={`r-${i.mbid}`}
               to={href("/album/by-name", { artist: i.artist, title: i.title })}
@@ -217,7 +260,7 @@ function DailyPick({ data }: { data: Mixes["daily"] }) {
               title={i.name} artist={`wie ${(i.via?.length ? i.via : [a.name])[0]}`}
               extra={i.in_library ? "In Bibliothek" : undefined} />
           ))}
-        </div>
+        </TileRow>
       </div>
     </aside>
   );
@@ -245,7 +288,7 @@ function DailyMixes({ mixes }: { mixes: Mix[] }) {
   return (
     <section>
       <h2 className="h-section">Tagesmixe</h2>
-      <div className="row-scroll mix-row">
+      <TileRow name="mixes" className="row-scroll mix-row">
         {mixes.map((m) => {
           const others = m.artists.slice(1, 4).map((a) => a.name);
           return (
@@ -259,7 +302,7 @@ function DailyMixes({ mixes }: { mixes: Mix[] }) {
             </div>
           );
         })}
-      </div>
+      </TileRow>
       <Toast msg={msg} />
     </section>
   );
@@ -286,7 +329,7 @@ function StreamMixes() {
   return (
     <section>
       <h2 className="h-section">Mixe für dich <span className="count">{data?.service ?? "TIDAL"}</span></h2>
-      <div className="row-scroll mix-row">
+      <TileRow name="stream-mixes" className="row-scroll mix-row">
         {items.map((m) => (
           <div key={m.url} className="later-tile">
             <a className="card mix-card"
@@ -298,7 +341,7 @@ function StreamMixes() {
             <button className="pod-play" onClick={() => play(m)} aria-label={`${m.title} abspielen`}>►</button>
           </div>
         ))}
-      </div>
+      </TileRow>
       <Toast msg={msg} />
     </section>
   );
@@ -312,7 +355,7 @@ function GenresForYou() {
   return (
     <section>
       <h2 className="h-section">Genres für dich</h2>
-      <div className="swipe-grid genre-grid">
+      <TileRow name="genres" className="swipe-grid genre-grid">
         {data.map((g) => (
           <a key={g.tag} className="genre-tile" href={genreHref(g.tag)}
             title={g.top.length ? `z. B. ${g.top.map((t) => t.name).join(", ")}` : undefined}>
@@ -320,7 +363,7 @@ function GenresForYou() {
             <span className="genre-name">{g.tag}</span>
           </a>
         ))}
-      </div>
+      </TileRow>
     </section>
   );
 }
@@ -334,7 +377,7 @@ function RecommendedArtists({ items }: { items: DiscoverItem[] }) {
         <h2 className="h-section">Empfohlene Künstler</h2>
         <a className="artist-link" href={href("/discover")}>Alle ansehen</a>
       </div>
-      <div className="row-scroll artist-row">
+      <TileRow name="artists" fold={false} className="row-scroll artist-row">
         {items.slice(0, 12).map((d) => (
           <a key={d.mbid ?? d.name} className="artist-round" href={artistHref({ name: d.name, mbid: d.mbid })}>
             <span className="round-photo">
@@ -345,7 +388,7 @@ function RecommendedArtists({ items }: { items: DiscoverItem[] }) {
             {d.because[0] && <span className="s">wie {d.because[0].name}</span>}
           </a>
         ))}
-      </div>
+      </TileRow>
     </section>
   );
 }
@@ -369,6 +412,30 @@ function ListenLater({ page = false }: { page?: boolean }) {
   const remove = async (i: LaterItem) => {
     if (await attempt(() => api.laterRemove(i.artist, i.title, i.kind ?? "album"))) reload();
   };
+  const tile = (i: LaterItem) => i.kind === "artist" ? (
+      <div key={i.key} className="later-tile">
+        <a className="card artist-card" href={i.href}>
+          <span className="artist-photo">
+            <ArtistImg name={i.artist} src={i.cover} fallback={<span className="initials" aria-hidden>{initialsOf(i.artist)}</span>} />
+          </span>
+          <div className="t">{i.artist}</div>
+          <div className="s">Künstler</div>
+        </a>
+        <button className="later-remove" aria-label={`${i.artist} aus „Später hören“ entfernen`}
+          title="Entfernen" onClick={() => remove(i)}>×</button>
+      </div>
+    ) : (
+      <div key={i.key} className="later-tile">
+        <AlbumCard to={i.href}
+          cover={<Cover src={i.cover} alt={i.title} />}
+          title={i.title}
+          artist={<ArtistLinks name={i.artist} />}
+          extra={i.year ?? undefined}
+          menu={{ kind: "album", artist: i.artist, title: i.title, href: i.href, cover: i.cover, year: i.year }} />
+        <button className="later-remove" aria-label={`${i.title} aus „Später hören“ entfernen`}
+          title="Entfernen" onClick={() => remove(i)}>×</button>
+      </div>
+    );
   if (!page && loading && !data) return <Waiting />;
   return (
     <section>
@@ -377,32 +444,7 @@ function ListenLater({ page = false }: { page?: boolean }) {
       {page && loading && !data ? <GridLoading n={6} /> : !data ? <Problem error={error ?? ""} retry={reload} /> : items.length === 0 ? (
         <p className="muted">Noch nichts gemerkt. Tippe auf einer Album- oder Künstlerseite auf „Später hören“. Gehörte Alben verschwinden von selbst.</p>
       ) : (
-        <div className={page ? "grid" : "row-scroll"}>
-          {items.map((i) => i.kind === "artist" ? (
-            <div key={i.key} className="later-tile">
-              <a className="card artist-card" href={i.href}>
-                <span className="artist-photo">
-                  <ArtistImg name={i.artist} src={i.cover} fallback={<span className="initials" aria-hidden>{initialsOf(i.artist)}</span>} />
-                </span>
-                <div className="t">{i.artist}</div>
-                <div className="s">Künstler</div>
-              </a>
-              <button className="later-remove" aria-label={`${i.artist} aus „Später hören“ entfernen`}
-                title="Entfernen" onClick={() => remove(i)}>×</button>
-            </div>
-          ) : (
-            <div key={i.key} className="later-tile">
-              <AlbumCard to={i.href}
-                cover={<Cover src={i.cover} alt={i.title} />}
-                title={i.title}
-                artist={<ArtistLinks name={i.artist} />}
-                extra={i.year ?? undefined}
-                menu={{ kind: "album", artist: i.artist, title: i.title, href: i.href, cover: i.cover, year: i.year }} />
-              <button className="later-remove" aria-label={`${i.title} aus „Später hören“ entfernen`}
-                title="Entfernen" onClick={() => remove(i)}>×</button>
-            </div>
-          ))}
-        </div>
+        page ? <div className="grid">{items.map(tile)}</div> : <TileRow name="later">{items.map(tile)}</TileRow>
       )}
     </section>
   );
@@ -429,7 +471,7 @@ function PodcastBand() {
       {items.length === 0 ? (
         <p className="muted">Keine neuen Folgen. <a className="artist-link" href="#/podcasts">Alle Podcasts</a></p>
       ) : (
-        <div className="row-scroll">
+        <TileRow name="podcasts">
           {items.map((ep) => (
             <div key={ep.id} className="later-tile">
               <AlbumCard to={href(`/podcast/${ep.feed_id}`)}
@@ -441,7 +483,7 @@ function PodcastBand() {
                 title={ep.position_s > 0 ? "Weiterhören" : "Abspielen"} onClick={() => actions.play(ep)}>►</button>
             </div>
           ))}
-        </div>
+        </TileRow>
       )}
       <Toast msg={actions.msg} />
     </section>
@@ -510,7 +552,7 @@ function Releases({ items: all, tracked, lastRun }: { items: NewReleaseItem[]; t
         </p>
       ) : (
         <>
-          <div className="row-scroll">
+          <TileRow name="releases">
             {items.map((r) => {
               const types = [r.primary_type !== "Album" ? r.primary_type : null, ...r.secondary_types]
                 .filter((t): t is string => !!t)
@@ -528,7 +570,7 @@ function Releases({ items: all, tracked, lastRun }: { items: NewReleaseItem[]; t
                     cover: `/api/covers/release-group/${r.release_group_mbid}`, year: r.date.slice(0, 4) }} />
               );
             })}
-          </div>
+          </TileRow>
         </>
       )}
       </div>

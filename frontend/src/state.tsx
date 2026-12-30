@@ -302,9 +302,9 @@ export function useEditorialPolling(sources: Record<string, { status: string }> 
   const reloadRef = useRef(reload);
   reloadRef.current = reload;
   useEffect(() => {
-    // 3 s, 4.5 s, 6.8 s … capped at 30 s; gives up after ~10 min (scrapers are deliberately slow)
+    // 1.5 s, 2.1 s, 2.9 s … capped at 30 s; gives up after ~8 min (scrapers are deliberately slow)
     if (!pending || attempts.current >= 25) return;
-    const delay = Math.min(3000 * 1.5 ** attempts.current, 30000);
+    const delay = Math.min(1500 * 1.4 ** attempts.current, 30000);
     const t = setTimeout(() => {
       attempts.current += 1;
       reloadRef.current();

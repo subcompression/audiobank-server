@@ -23,7 +23,8 @@ final class CarMenu {
     static final String[] TABS = {RECENT, ALBUMS, BOOKS, PODCASTS}; // Android Auto shows four, not more
 
     private static final String NO_SERVER = "Keine Verbindung: auf diesem Handy";
-    private static final int CONTINUED = 4; // begun books and episodes on top of what was heard last
+    private static final int CONTINUED = 4; // begun books and episodes below what was heard last
+    private static final int BEGUN_S = 120; // less was only a try
     private static final int HEARD = 12; // before the mixes
     private static final int NEWEST = 40;
     private static final int LONG = 90; // more in one list and the car cuts it off
@@ -40,6 +41,11 @@ final class CarMenu {
         String group;
         boolean folder;
         double done = -1; // share already heard, -1: does not matter
+        int at; // seconds already heard
+
+        private boolean begun() {
+            return !folder && done > 0 && done < 1 && at >= BEGUN_S;
+        }
 
         Entry(String id, String title) {
             this.id = id;
@@ -78,13 +84,16 @@ final class CarMenu {
         switch (parent) {
             case RECENT: {
                 List<Entry> begun = new ArrayList<>();
+                Set<Long> bookAlbums = new HashSet<>();
                 try {
-                    for (Entry e : books(new JSONArray(server.get("/api/audiobooks")), local)) if (e.done > 0 && e.done < 1) begun.add(e);
-                    for (Entry e : podcasts(new JSONObject(server.get("/api/podcasts")), local)) if (!e.folder && e.done > 0 && e.done < 1) begun.add(e);
+                    JSONArray books = new JSONArray(server.get("/api/audiobooks"));
+                    bookAlbums = albumsOf(books);
+                    for (Entry e : books(books, local)) if (e.begun()) begun.add(e);
+                    for (Entry e : podcasts(new JSONObject(server.get("/api/podcasts")), local)) if (e.begun()) begun.add(e);
                 } catch (IOException e) {
                     begun.clear(); // the music matters more
                 }
-                List<Entry> out = recent(new JSONObject(server.get("/api/home?recent=40&releases=1&discover=1")), begun);
+                List<Entry> out = recent(new JSONObject(server.get("/api/home?recent=40&releases=1&discover=1")), begun, bookAlbums);
                 try {
                     out.addAll(mixes(new JSONObject(server.get("/api/mixes"))));
                 } catch (IOException e) {
@@ -115,12 +124,8 @@ final class CarMenu {
         return out;
     }
 
-    private static List<Entry> recent(JSONObject home, List<Entry> begun) throws JSONException {
+    private static List<Entry> recent(JSONObject home, List<Entry> begun, Set<Long> books) throws JSONException {
         List<Entry> out = new ArrayList<>();
-        for (Entry e : begun.subList(0, Math.min(CONTINUED, begun.size()))) {
-            e.group = "Weiterhören";
-            out.add(e);
-        }
         JSONArray all = home.getJSONArray("recent");
         Set<String> seen = new HashSet<>();
         for (int i = 0, n = 0; i < all.length() && n < HEARD; i++) {
@@ -128,7 +133,7 @@ final class CarMenu {
             String album = text(o, "album");
             String artist = text(o, "artist");
             long lms = o.optLong("lms_album_id");
-            if (album.isEmpty() || !o.isNull("podcast") || "radio".equals(o.optString("source"))) continue;
+            if (album.isEmpty() || books.contains(lms) || !o.isNull("podcast") || "radio".equals(o.optString("source"))) continue;
             // titles of streamed albums belong to no album of the library: found by name
             boolean own = lms > 0 && !o.optBoolean("remote");
             if (!own && artist.isEmpty()) continue;
@@ -140,6 +145,10 @@ final class CarMenu {
             e.group = "Zuletzt gehört";
             out.add(e);
             n++;
+        }
+        for (Entry e : begun.subList(0, Math.min(CONTINUED, begun.size()))) {
+            e.group = "Weiterhören";
+            out.add(e);
         }
         return out;
     }
@@ -372,14 +381,18 @@ final class CarMenu {
         return out;
     }
 
+    private static Set<Long> albumsOf(JSONArray books) throws JSONException {
+        Set<Long> out = new HashSet<>();
+        for (int i = 0; i < books.length(); i++) {
+            JSONArray ids = books.getJSONObject(i).optJSONArray("album_ids");
+            for (int j = 0; ids != null && j < ids.length(); j++) out.add(ids.getLong(j));
+        }
+        return out;
+    }
+
     /** The first albums in the server's order, without audiobooks: they have their own tab. */
     private static List<JSONObject> music(Get server, String sort, int most) throws IOException, JSONException {
-        Set<Long> books = new HashSet<>();
-        JSONArray known = new JSONArray(server.get("/api/audiobooks"));
-        for (int i = 0; i < known.length(); i++) {
-            JSONArray ids = known.getJSONObject(i).optJSONArray("album_ids");
-            for (int j = 0; ids != null && j < ids.length(); j++) books.add(ids.getLong(j));
-        }
+        Set<Long> books = albumsOf(new JSONArray(server.get("/api/audiobooks")));
         int size = Math.min(PAGE, Math.max(most, 100)); // Lyrion hands out at most 100 of the newest at once
         List<JSONObject> out = new ArrayList<>();
         for (int start = 0; out.size() < most; ) {
@@ -425,6 +438,7 @@ final class CarMenu {
     // ------------------------------------------------------------ small things
 
     private static void heard(Entry e, String by, int at, int length, boolean finished) {
+        e.at = at;
         e.done = finished ? 1 : length > 0 ? Math.min(0.99, (double) at / length) : at > 0 ? 0.01 : 0;
         String left = finished ? "gehört" : length <= 0 ? "" : at > 0 ? "noch " + time(length - at) : time(length);
         e.text = by.isEmpty() || left.isEmpty() ? by + left : by + " · " + left;

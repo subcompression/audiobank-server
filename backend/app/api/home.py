@@ -44,7 +44,8 @@ POPULARITY_PIVOT = 5_000
 DISCOVER_MAX_USERS = 60_000  # above this a name is left out entirely while enough others remain
 PLAYED_DAYS = 365  # your artists' plays in this window make their recommendations count more
 
-HISTORY_SCAN = 400
+HISTORY_SCAN = 400  # titles read at once from the history …
+HISTORY_PAGES = 20  # … at most this many times, until enough different albums are found
 RELEASE_WINDOW_DAYS = 61  # released in the last two months, plus everything announced
 DISCOVER_MIN_LINKS = 2  # recommended by at least two of your artists
 
@@ -301,6 +302,47 @@ async def _mark_gone_podcasts(items: list[dict], pods) -> None:
     await asyncio.gather(*(lookup(i) for i in gone))
 
 
+async def _recent_plays(session: AsyncSession, request: Request, limit: int) -> list[dict]:
+    """The last `limit` different albums (or titles without one) that were played, newest first."""
+    seen: set = set()
+    items: list[dict] = []
+    for page in range(HISTORY_PAGES):
+        plays = (
+            await session.scalars(
+                select(PlayHistory).order_by(PlayHistory.played_at.desc(), PlayHistory.id.desc())
+                .offset(page * HISTORY_SCAN).limit(HISTORY_SCAN)
+            )
+        ).all()
+        for p in plays:
+            key = p.album_id or (p.album or p.title or "", p.artist or "")
+            if key in seen:
+                continue
+            seen.add(key)
+            items.append({
+                "album": p.album, "artist": p.artist, "title": p.title,
+                "played_at": as_utc(p.played_at).isoformat(), "player_id": p.player_id,
+                "album_id": p.album_id, "lms_album_id": p.lms_album_id,
+                "coverid": p.coverid, "artwork_url": p.artwork_url, "remote": p.remote,
+                "source": play_source(p), "podcast": None, "_url": p.url,
+            })
+            if len(items) >= limit:
+                break
+        if len(items) >= limit or len(plays) < HISTORY_SCAN:
+            break
+    pods = getattr(request.app.state, "podcasts", None)
+    await _mark_podcasts(session, items, pods.preview_plays if pods else {})
+    if pods:
+        await _mark_gone_podcasts(items, pods)
+    return items
+
+
+@router.get("/api/home/recent")
+async def recent_plays(request: Request, limit: int = Query(80, ge=1, le=200)) -> list[dict]:
+    """"Letzte Aktivität" in full: what was played last, one entry per album."""
+    async with request.app.state.db_sessionmaker() as session:
+        return await _recent_plays(session, request, limit)
+
+
 @router.get("/api/home")
 async def home(
     request: Request,
@@ -310,29 +352,7 @@ async def home(
 ) -> dict:
     books = await request.app.state.audiobooks.album_ids()
     async with request.app.state.db_sessionmaker() as session:
-        plays = (
-            await session.scalars(select(PlayHistory).order_by(PlayHistory.played_at.desc()).limit(HISTORY_SCAN))
-        ).all()
-        seen: set = set()
-        recent_items: list[dict] = []
-        for p in plays:
-            key = p.album_id or (p.album or p.title or "", p.artist or "")
-            if key in seen:
-                continue
-            seen.add(key)
-            recent_items.append({
-                "album": p.album, "artist": p.artist, "title": p.title,
-                "played_at": as_utc(p.played_at).isoformat(), "player_id": p.player_id,
-                "album_id": p.album_id, "lms_album_id": p.lms_album_id,
-                "coverid": p.coverid, "artwork_url": p.artwork_url, "remote": p.remote,
-                "source": play_source(p), "podcast": None, "_url": p.url,
-            })
-            if len(recent_items) >= recent:
-                break
-        pods = getattr(request.app.state, "podcasts", None)
-        await _mark_podcasts(session, recent_items, pods.preview_plays if pods else {})
-        if pods:
-            await _mark_gone_podcasts(recent_items, pods)
+        recent_items = await _recent_plays(session, request, recent)
 
         today = now_utc().date()
         since = (today - timedelta(days=RELEASE_WINDOW_DAYS)).isoformat()
