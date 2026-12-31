@@ -412,3 +412,13 @@ async def concerts(request: Request) -> dict:
     if service is None:
         return {"configured": False, "near": [], "germany": []}
     return service.view()
+
+
+@router.get("/api/home/bandcamp")
+async def bandcamp(request: Request) -> dict:
+    """New releases of the artists and labels you follow on Bandcamp (off: no account in the Lyrion plugin)."""
+    try:
+        return await request.app.state.bandcamp.view()
+    except Exception:  # an extra row must not trouble the home page
+        log.info("bandcamp: not readable", exc_info=True)
+        return {"status": "off", "items": []}

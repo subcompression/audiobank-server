@@ -63,14 +63,15 @@ class LMSClient:
 
     # ------------------------------------------------------------------ core
 
-    async def request(self, player_id: str | None, command: Sequence[Arg]) -> dict[str, Any]:
+    async def request(self, player_id: str | None, command: Sequence[Arg], *, timeout: float | None = None) -> dict[str, Any]:
+        """`timeout` (seconds) for the few queries Lyrion passes on to a slow service."""
         payload = {
             "id": next(self._ids),
             "method": "slim.request",
             "params": [player_id or SERVER, [str(c) for c in command]],
         }
         try:
-            resp = await self._http.post("/jsonrpc.js", json=payload)
+            resp = await self._http.post("/jsonrpc.js", json=payload, **({"timeout": timeout} if timeout else {}))
         except httpx.TransportError as exc:
             raise LMSUnavailable(f"LMS not reachable at {self.base_url}: {exc!r}") from exc
 

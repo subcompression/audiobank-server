@@ -562,6 +562,13 @@ export interface RadioItem {
   search: boolean;
 }
 
+/** New releases of the artists and labels followed on Bandcamp. */
+export interface BandcampNews {
+  /** off: no account in Lyrion · login: Bandcamp no longer takes the cookie */
+  status: "off" | "ok" | "login";
+  items: { node: string; url: string; artist: string; title: string; image: string | null }[];
+}
+
 export interface RadioPage {
   items: RadioItem[];
   start: number;

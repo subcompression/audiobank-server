@@ -24,7 +24,7 @@ export type Route =
   | { name: "album"; id: number }
   | { name: "album-name"; artist: string; title: string }
   | { name: "tidal-album"; itemId: string; title: string; artist: string; url: string | null; image: string | null }
-  | { name: "service-album"; source: string; service: string; node: string; title: string; image: string | null }
+  | { name: "service-album"; source: string; service: string; node: string; title: string; artist: string; image: string | null }
   | { name: "artist"; id: number }
   | { name: "artist-lms"; id: number }
   | { name: "artist-name"; artistName: string; mbid: string | null }
@@ -126,6 +126,7 @@ export function parse(hash: string): Route {
           service: params.get("service") ?? params.get("source")!,
           node: params.get("node")!,
           title: params.get("title") ?? "",
+          artist: params.get("artist") ?? "",
           image: params.get("image"),
         };
       if (num(parts[1]) !== null) return { name: "album", id: num(parts[1])! };

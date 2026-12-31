@@ -58,6 +58,7 @@ from app.services.access_key import load_or_create
 from app.services.artist_groups import ArtistGroups
 from app.services.audiobook_files import AudiobookFiles
 from app.services.audiobooks import AudiobookService
+from app.services.bandcamp import BandcampNews
 from app.services.concerts import ConcertService
 from app.services.enrichment import OPENED_AT_ONCE, EnrichmentService
 from app.services.events import EventBus
@@ -149,6 +150,7 @@ def create_app(
         app.state.label_catalog = LabelCatalog(http, settings.data_dir)
         app.state.genre_discovery = GenreDiscovery(sessionmaker, lambda: app.state.providers, settings.data_dir)
         app.state.tidal = TidalClient(lms_client, default_player=settings.tidal_player_id)
+        app.state.bandcamp = BandcampNews(app.state.app_sources, app.state.tidal.pick_player, settings.data_dir)
         app.state.artist_groups = ArtistGroups(sessionmaker, lms_client)
         podcast_service = PodcastService(sessionmaker, lms_client, settings.data_dir,
                                          transport=provider_transport or PublicOnly())
@@ -199,6 +201,7 @@ def create_app(
             tasks.append(asyncio.create_task(app.state.concerts.run_loop(), name="concerts"))
             tasks.append(asyncio.create_task(app.state.concerts.venues.run_loop(), name="venues"))
             tasks.append(asyncio.create_task(podcast_service.run_loop(), name="podcasts"))
+            tasks.append(asyncio.create_task(app.state.bandcamp.run_loop(), name="bandcamp"))
         try:
             yield
         finally:

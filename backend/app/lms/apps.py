@@ -205,7 +205,7 @@ class AppSources:
         return await self.items(source, cmd, player)
 
     async def items(self, source: str, node: str, player: str, *, search: str | None = None,
-                    start: int = 0, count: int = 100) -> list[AppItem]:
+                    start: int = 0, count: int = 100, timeout: float | None = None) -> list[AppItem]:
         cmd, item_id = split_node(node)
         if cmd not in await self.allowed_cmds(source):
             raise SourceError("node does not belong to this source")
@@ -216,7 +216,7 @@ class AppSources:
             args.append(f"item_id:{item_id}")
         if search:
             args.append(f"search:{search}")
-        res = await self.lms.request(player, args)
+        res = await self.lms.request(player, args, **({"timeout": timeout} if timeout else {}))
         if res.get("networkerror"):
             raise SourceError(str(res["networkerror"]))
         return parse_loop(cmd, res)

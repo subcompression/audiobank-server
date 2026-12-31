@@ -13,7 +13,7 @@ const SOURCE_HINT: Record<string, string> = {
   ardaudiothek: "Livesender der ARD, Podcasts, Hörspiele und Dokus",
   radio: "Sender nach Ort, Genre und Sprache",
   kexp: "Indie und Alternative aus Seattle, live und im Archiv",
-  bandcamp: "Bandcamp Daily, Weeklies, Neuerscheinungen und Stilrichtungen",
+  bandcamp: "Bandcamp Daily, Weeklies, Neuerscheinungen, Stilrichtungen und deine Sammlung",
 };
 
 type Cmd = "play" | "add" | "insert";

@@ -20,6 +20,7 @@ import { MixCollage } from "./Mix";
 import { episodeDate, episodeLength, PODCASTS_CHANGED, useEpisodeActions } from "./Podcasts";
 import type { ConcertItem, DiscoverItem, LaterItem, LmsAlbum, Mix, Mixes, NewReleaseItem, RecentPlay, SavedConcert, TidalItem } from "../types";
 import { genreHref } from "./Genre";
+import { serviceAlbumHref } from "./Service";
 
 const TYPE_NAMES: Record<string, string> = { EP: "EP", Single: "Single", Live: "Live", Soundtrack: "Soundtrack", Remix: "Remix" };
 const MONTHS = ["Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sep.", "Okt.", "Nov.", "Dez."];
@@ -183,6 +184,8 @@ export function HomeView() {
 
       <Reserve name="releases">{loading && !home ? <Waiting /> : home && <Releases items={home.releases ?? []} tracked={home.releases_info.artists_tracked ?? 0}
         lastRun={home.releases_info.last_run ?? null} />}</Reserve>
+
+      <Reserve name="bandcamp"><BandcampNew /></Reserve>
 
       <Reserve name="random">{random.loading && !random.data ? <Waiting /> : random.data && random.data.length > 0 && (
         <section>
@@ -575,6 +578,30 @@ function Releases({ items: all, tracked, lastRun }: { items: NewReleaseItem[]; t
       )}
       </div>
     </aside>
+  );
+}
+
+/** New releases of the artists and labels you follow on Bandcamp. */
+function BandcampNew() {
+  const { data, loading } = useAsync((s) => api.homeBandcamp(s), [], "home-bandcamp");
+  if (loading && !data) return <Waiting />;
+  if (!data || (data.status !== "login" && !data.items.length)) return null;
+  return (
+    <section>
+      <h2 className="h-section">Neu auf Bandcamp</h2>
+      {data.status === "login" && (
+        <p className="muted">Bandcamp nimmt die Anmeldung nicht mehr an. Trag das Identitäts-Cookie in Lyrion bei Band's Campout neu ein.</p>
+      )}
+      {data.items.length > 0 && (
+        <TileRow name="bandcamp">
+          {data.items.map((a) => (
+            <AlbumCard key={a.url} to={serviceAlbumHref("bandcamp", "Bandcamp", a)}
+              cover={<Cover src={imageUrl(a.image, 300)} alt={a.title} />}
+              title={a.title} artist={<ArtistLinks name={a.artist} />} />
+          ))}
+        </TileRow>
+      )}
+    </section>
   );
 }
 

@@ -1,6 +1,6 @@
 import { api, imageUrl } from "../api";
 import { ListLoading, Problem } from "../components/States";
-import { AlbumCard, Row } from "../components/ArtistLink";
+import { AlbumCard, ArtistLinks, Row } from "../components/ArtistLink";
 import { Cover } from "../components/Cover";
 import { NextUp, Play, Plus } from "../components/icons";
 import { href } from "../router";
@@ -12,8 +12,8 @@ import type { RadioItem } from "../types";
 // and appear here only when installed. Browsing and playing go through the same plugin commands as
 // radio & podcasts; what a plugin offers differs, so these pages stay simple.
 
-export function serviceAlbumHref(source: string, service: string, a: RadioItem): string {
-  return href("/album/service", { source, service, node: a.node, title: a.title, image: a.image ?? "" });
+export function serviceAlbumHref(source: string, service: string, a: Pick<RadioItem, "node" | "title" | "image"> & { artist?: string }): string {
+  return href("/album/service", { source, service, node: a.node, title: a.title, artist: a.artist ?? "", image: a.image ?? "" });
 }
 
 /** Search results of every installed service, each loading on its own (some plugins are slow). */
@@ -86,12 +86,14 @@ function ServiceList({ source, items }: { source: string; items: RadioItem[] }) 
 }
 
 /** An album of a streaming service: its tracks, play / next / append. */
-export function ServiceAlbum({ source, service, node, title, image }: {
-  source: string; service: string; node: string; title: string; image: string | null;
+export function ServiceAlbum({ source, service, node, title, artist, image }: {
+  source: string; service: string; node: string; title: string; artist: string; image: string | null;
 }) {
   const player = usePlayer();
   const { data, loading, error, reload } = useAsync((s) => api.radioItems(source, { node }, s), [source, node], `service-${source}-${node}`);
   const tracks = (data?.items ?? []).filter((i) => i.playable);
+  // Bandcamp numbers its titles itself ("1. So What"): one number is enough
+  const numbered = tracks.every((t) => /^\d+\. /.test(t.title));
   // plugins answer problems with a plain text entry ("couldn't recognise the URL" …): show it
   const notes = (data?.items ?? []).filter((i) => i.type === "text").map((i) => i.title).slice(0, 2);
   const act = (cmd: "play" | "add" | "insert", target = node) =>
@@ -104,7 +106,12 @@ export function ServiceAlbum({ source, service, node, title, image }: {
         <div>
           <div className="kicker">Album · {service}</div>
           <h1 className="h-display">{title}</h1>
-          {tracks.length > 0 && <div className="meta" style={{ marginTop: 10 }}><span>{tracks.length} Titel</span></div>}
+          {(artist || tracks.length > 0) && (
+            <div className="meta" style={{ marginTop: 10 }}>
+              {artist && <span><ArtistLinks name={artist} /></span>}
+              {tracks.length > 0 && <span>{tracks.length} Titel</span>}
+            </div>
+          )}
           <div className="btn-row">
             <button className="btn primary" onClick={() => act("play")}><Play /> Album abspielen</button>
             <button className="btn" onClick={() => act("insert")}><NextUp /> Als Nächstes spielen</button>
@@ -127,7 +134,7 @@ export function ServiceAlbum({ source, service, node, title, image }: {
               <li key={t.node}>
                 <Row onActivate={() => act("play", t.node)}>
                   <span className="n">{i + 1}</span>
-                  <span className="main"><div className="ti">{t.title}</div></span>
+                  <span className="main"><div className="ti">{numbered ? t.title.replace(/^\d+\. /, "") : t.title}</div></span>
                   <span className="r" />
                 </Row>
               </li>
